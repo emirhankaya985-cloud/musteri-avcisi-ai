@@ -63,9 +63,9 @@ class ControlSafetyTests(unittest.TestCase):
         for name in ("verified-mail-batch.yml",):
             source=(root/name).read_text(encoding="utf-8")
             self.assertIn("AUTO_MAIL_ENABLED: 'false'", source)
-            self.assertNotIn("AUTO_MAIL_ENABLED: ${{ github.event_name != 'push' && 'true' || 'false' }}",source)
+            self.assertNotIn("AUTO_MAIL_ENABLED: 'true'",source)
         outreach=(root/"execute-outreach.yml").read_text(encoding="utf-8")
-        self.assertIn("AUTO_MAIL_ENABLED: ${{ github.event_name != 'push' && 'true' || 'false' }}",outreach)
+        self.assertIn("AUTO_MAIL_ENABLED: 'true'",outreach)
         self.assertIn("'openpyxl==3.1.5'",outreach)
         self.assertLess(outreach.index("Install offline acceptance"),
                         outreach.index("Verify offline acceptance before sending"))
