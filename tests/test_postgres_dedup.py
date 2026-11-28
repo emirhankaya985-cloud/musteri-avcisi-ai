@@ -44,6 +44,32 @@ class PostgresDedupTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             return list(pool.map(claim, ids))
 
+    def test_duplicate_review_bulk_insert_and_replay_preserve_manual_decisions(self):
+        from leadhunter.duplicate_review import sync
+        self.db.execute("CREATE TABLE owner_duplicate_review_pairs ("
+                        "lead_a text,lead_b text,evidence text[] NOT NULL,"
+                        "confidence_score smallint,confidence_details jsonb,"
+                        "review_state text DEFAULT 'needs_review',"
+                        "last_observed_at timestamptz DEFAULT now(),"
+                        "PRIMARY KEY(lead_a,lead_b))")
+        self.db.execute("CREATE TABLE owner_duplicate_geo_evidence "
+                        "(lead_a text,lead_b text,location_band text)")
+        for lid in ("node/1","node/2"):
+            self.db.execute("INSERT INTO owner_leads(osm_id,lead_data,status) "
+                            "VALUES (%s,%s::jsonb,'review')",
+                            (lid,json.dumps({"name":"Synthetic salon",
+                                             "category":"salon","phone":"05321112233"})))
+        self.assertEqual(sync(self.db,output=lambda _:None),(1,1))
+        self.db.execute("UPDATE owner_duplicate_review_pairs "
+                        "SET review_state='not_duplicate'")
+        self.assertEqual(sync(self.db,output=lambda _:None),(1,0))
+        row=self.db.execute("SELECT review_state,evidence,confidence_score,"
+                            "confidence_details FROM owner_duplicate_review_pairs").fetchone()
+        self.assertEqual(row[0],"not_duplicate")
+        self.assertIn("same_phone",row[1])
+        self.assertEqual(row[2],55)
+        self.assertFalse(row[3]["automatic_merge_allowed"])
+
     def test_auto_and_owner_approved_workers_share_one_atomic_claim(self):
         from datetime import datetime,timezone
         from unittest.mock import patch
