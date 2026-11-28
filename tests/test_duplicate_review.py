@@ -1,6 +1,8 @@
 """No-network, no-contact duplicate-company review regressions."""
 import unittest
-from leadhunter.duplicate_review import normalized, domain, phone, candidates
+from leadhunter.duplicate_review import normalized, domain, phone, candidates, _write_batch
+import json
+from unittest.mock import Mock
 
 
 def lead(name,category="Kuaför/berber",website="",telephone="",address=""):
@@ -76,6 +78,29 @@ class CompanyDuplicateReviewTests(unittest.TestCase):
         ]
         self.assertIn("same_first_party_domain",
                       candidates(real)[("node/1","node/2")])
+
+    def test_national_volume_above_old_pair_limit_keeps_all_evidence(self):
+        rows=[(f"node/{i}",lead("Zincir Market","Mağaza")) for i in range(225)]
+        found=candidates(rows)
+        self.assertEqual(len(found),225*224//2)
+        self.assertEqual(found[("node/0","node/1")],("same_name_category_review",))
+
+    def test_crowded_group_still_fails_closed(self):
+        rows=[(f"node/{i}",lead("Zincir Market","Mağaza")) for i in range(251)]
+        with self.assertRaisesRegex(RuntimeError,"group exceeds"):
+            candidates(rows)
+
+    def test_bulk_write_preserves_evidence_and_never_changes_review_state(self):
+        cur=Mock()
+        row={"lead_a":"node/1","lead_b":"node/2",
+             "evidence":["same_phone"],"confidence_score":55,
+             "confidence_details":{"automatic_merge_allowed":False}}
+        _write_batch(cur,[row])
+        sql,params=cur.execute.call_args.args
+        self.assertIn("jsonb_to_recordset",sql)
+        self.assertIn("ON CONFLICT(lead_a,lead_b)",sql)
+        self.assertNotIn("review_state",sql)
+        self.assertEqual(json.loads(params[0]),[row])
 
     def test_normalization_and_repeat_determinism(self):
         rows=[
