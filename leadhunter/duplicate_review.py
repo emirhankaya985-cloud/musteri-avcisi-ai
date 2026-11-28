@@ -24,7 +24,8 @@ SHARED_HOSTS=frozenset((
     "youtube.com","x.com","twitter.com","business.site",
     "wixsite.com","blogspot.com","wordpress.com",
     "kolayrandevu.com"))
-MAX_CANDIDATE_PAIRS=25000
+MAX_CANDIDATE_PAIRS=250000
+WRITE_BATCH_SIZE=500
 
 
 def normalized(value):
@@ -102,6 +103,22 @@ def candidates(rows):
     return {pair:tuple(sorted(evidence)) for pair,evidence in pairs.items()}
 
 
+def _write_batch(cur,batch):
+    cur.execute(
+        "INSERT INTO owner_duplicate_review_pairs "
+        "(lead_a,lead_b,evidence,confidence_score,confidence_details) "
+        "SELECT lead_a,lead_b,evidence,confidence_score,confidence_details "
+        "FROM jsonb_to_recordset(%s::jsonb) AS x("
+        "lead_a text,lead_b text,evidence text[],confidence_score smallint,"
+        "confidence_details jsonb) WHERE true "
+        "ON CONFLICT(lead_a,lead_b) DO UPDATE SET "
+        "evidence=EXCLUDED.evidence,"
+        "confidence_score=EXCLUDED.confidence_score,"
+        "confidence_details=EXCLUDED.confidence_details,"
+        "last_observed_at=now()",
+        (json.dumps(batch,sort_keys=True),))
+
+
 def sync(conn,output=print):
     with conn.cursor() as cur:
         cur.execute("SELECT osm_id,lead_data FROM owner_leads ORDER BY osm_id")
@@ -117,19 +134,20 @@ def sync(conn,output=print):
             location_bands={(a,b):band for a,b,band in cur.fetchall()}
             cur.execute("SELECT count(*) FROM owner_duplicate_review_pairs")
             before=int(cur.fetchone()[0])
+            # Bulk inserts retain exact pair evidence and human review states.
+            # A bounded batch avoids a separate database round trip per pair.
+            batch=[]
             for (a,b),reasons in sorted(pair_map.items()):
                 confidence,details=score_pair(
                     reasons,location_bands.get((a,b)))
-                cur.execute(
-                    "INSERT INTO owner_duplicate_review_pairs "
-                    "(lead_a,lead_b,evidence,confidence_score,confidence_details) "
-                    "VALUES (%s,%s,%s,%s,%s::jsonb) "
-                    "ON CONFLICT(lead_a,lead_b) DO UPDATE SET "
-                    "evidence=EXCLUDED.evidence,"
-                    "confidence_score=EXCLUDED.confidence_score,"
-                    "confidence_details=EXCLUDED.confidence_details,"
-                    "last_observed_at=now()",
-                    (a,b,list(reasons),confidence,json.dumps(details,sort_keys=True)))
+                batch.append({"lead_a":a,"lead_b":b,"evidence":list(reasons),
+                              "confidence_score":confidence,
+                              "confidence_details":details})
+                if len(batch)>=WRITE_BATCH_SIZE:
+                    _write_batch(cur,batch)
+                    batch=[]
+            if batch:
+                _write_batch(cur,batch)
             cur.execute("SELECT count(*) FROM owner_duplicate_review_pairs")
             after=int(cur.fetchone()[0])
     output("COMPANY_DUPLICATES: pairs_detected="+str(len(pair_map))+
