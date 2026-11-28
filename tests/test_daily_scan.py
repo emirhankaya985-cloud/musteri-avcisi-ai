@@ -60,7 +60,7 @@ class DailyScannerTests(unittest.TestCase):
         mail=(root/"leadhunter/automatic_mail.py").read_text(encoding="utf-8")
         self.assertIn("cron: '13 * * * *'",source)
         self.assertNotIn("cron: '23 7 * * 1-5'",source)
-        self.assertIn("AUTO_MAIL_ENABLED: 'true'",source)
+        self.assertIn("AUTO_MAIL_ENABLED: ${{ github.event_name != 'push' && 'true' || 'false' }}",source)
         self.assertNotIn("AUTO_MAIL_ENABLED: 'false'",source)
         self.assertIn("AUTO_MAIL_DAILY_LIMIT: '5'",source)
         self.assertIn("GMAIL_SENDER_ADDRESS: ${{ secrets.GMAIL_SENDER_ADDRESS }}",source)
