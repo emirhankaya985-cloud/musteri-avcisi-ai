@@ -25,7 +25,7 @@ class _Cursor:
         elif sql.startswith("SELECT count(*) FROM owner_duplicate_review_pairs"):
             self.rows = [(len(self.db.inserts),)]
         elif sql.startswith("INSERT INTO owner_duplicate_review_pairs"):
-            self.db.inserts.append(params)
+            self.db.inserts.extend(json.loads(params[0]))
             self.rows = []
         else:
             self.rows = []
@@ -105,9 +105,10 @@ class DuplicateConfidenceTests(unittest.TestCase):
         count, added = sync(db, output.append)
         self.assertEqual((count, added), (1, 1))
         params = db.inserts[0]
-        self.assertEqual((params[0], params[1]), ("node/10", "way/20"))
-        self.assertEqual(params[3], 70)
-        details = json.loads(params[4])
+        self.assertEqual((params["lead_a"], params["lead_b"]), ("node/10", "way/20"))
+        self.assertEqual(params["confidence_score"], 70)
+        self.assertIn("same_phone", params["evidence"])
+        details = params["confidence_details"]
         self.assertEqual(details["branch_risk"], "possible_different_branch")
         self.assertFalse(details["automatic_merge_allowed"])
         self.assertIn("automatically_merged=0", output[0])
