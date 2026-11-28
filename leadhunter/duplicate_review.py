@@ -110,7 +110,7 @@ def _write_batch(cur,batch):
         "SELECT lead_a,lead_b,evidence,confidence_score,confidence_details "
         "FROM jsonb_to_recordset(%s::jsonb) AS x("
         "lead_a text,lead_b text,evidence text[],confidence_score smallint,"
-        "confidence_details jsonb) "
+        "confidence_details jsonb) WHERE true "
         "ON CONFLICT(lead_a,lead_b) DO UPDATE SET "
         "evidence=EXCLUDED.evidence,"
         "confidence_score=EXCLUDED.confidence_score,"
