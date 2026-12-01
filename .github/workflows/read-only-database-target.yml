@@ -1,0 +1,42 @@
+name: Read-only CRM Database Target Check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'psycopg[binary]==3.2.12'
+      - name: Check configured database identity and CRM schema without writes
+        env:
+          REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import os
+          import psycopg
+
+          dsn = os.environ.get('REVIEW_DATABASE_URL')
+          if not dsn:
+              raise SystemExit('CRM_TARGET: BLOCKED; REVIEW_DATABASE_URL is absent')
+          with psycopg.connect(dsn, connect_timeout=10) as conn:
+              with conn.cursor() as cur:
+                  cur.execute('SET TRANSACTION READ ONLY')
+                  cur.execute('SELECT current_database()')
+                  name = cur.fetchone()[0]
+                  cur.execute("SELECT to_regclass('public.owner_leads'), "
+                              "to_regclass('public.owner_duplicate_review_pairs'), "
+                              "to_regclass('public.owner_daily_report_receipts'), "
+                              "to_regclass('public.owner_province_scan_coverage')")
+                  present = [item is not None for item in cur.fetchone()]
+          print('CRM_TARGET: database=' + name + '; required_tables=' +
+                str(sum(present)) + '/4; smtp_sent=0; db_writes=0')
+          if name != 'musteri_avcisi_live' or not all(present):
+              raise SystemExit('CRM_TARGET: BLOCKED; configured target or schema differs')
+          print('CRM_TARGET: PASS; identity and four required tables verified')
+          PY
