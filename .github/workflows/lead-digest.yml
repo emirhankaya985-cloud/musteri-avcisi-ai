@@ -19,7 +19,8 @@ on:
   # Avoid GitHub Actions' crowded :00 UTC trigger; actual starts may be delayed.
   # Never start an extra scan merely because workflow code changed.
   schedule:
-    - cron: '13 * * * *' # once per hour, ~HH:13 TRT (GitHub cron uses UTC)
+    # Stagger scheduler recovery opportunities; Neon admits only one scan per UTC hour.
+    - cron: '13,33,53 * * * *'
 permissions:
   contents: write
 concurrency:
