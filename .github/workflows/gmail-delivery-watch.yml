@@ -44,8 +44,10 @@ jobs:
       - name: Read-only SMTP acceptance versus delivery audit (no addresses)
         env:
           REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
+          MAIL_HISTORY_RECONCILED: ${{ vars.MAIL_HISTORY_RECONCILED }}
         run: python -m leadhunter.mail_outcome
       - name: Summarize sender recovery evidence without unlocking or sending
         env:
           REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
+          MAIL_HISTORY_RECONCILED: ${{ vars.MAIL_HISTORY_RECONCILED }}
         run: python -m leadhunter.mail_recovery
