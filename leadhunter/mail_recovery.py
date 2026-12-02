@@ -96,6 +96,11 @@ def run(env=None, connection=None, output=print):
         env["REVIEW_DATABASE_URL"])
     try:
         report = audit_recovery(conn)
+        from .outreach import mail_history_blocked
+        report['history_incomplete'] = mail_history_blocked(env)
+        if report['history_incomplete']:
+            report['paused'] = True
+            report['evidence_gaps'].append('Historical mail ledger incomplete; restore and verify suppression evidence before sending.')
     finally:
         if owns:
             conn.close()
@@ -103,7 +108,7 @@ def run(env=None, connection=None, output=print):
     output(
         "MAIL_RECOVERY: accepted={accepted}; failed={failed}; delayed={delayed}; "
         "replies={replies}; unverified_delivery={unverified_delivery}; "
-        "sender_paused={paused}; unlock_authorized=0; smtp_attempts=0; "
+        "sender_paused={paused}; history_incomplete={history_incomplete}; unlock_authorized=0; smtp_attempts=0; "
         "recipient_details=0".format(**report))
     for item in report["actions"]:
         output("MAIL_RECOVERY_ACTION: reason={reason}; count={count}; action={action}".format(**item))
