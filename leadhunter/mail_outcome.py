@@ -70,6 +70,9 @@ def run(env=None, connection=None, output=print):
     conn = connection if connection is not None else connect_private_database(env["REVIEW_DATABASE_URL"])
     try:
         counts = audit(conn)
+        from .outreach import mail_history_blocked
+        counts['history_incomplete'] = mail_history_blocked(env)
+        counts['paused'] = counts['paused'] or counts['history_incomplete']
         reasons = audit_failure_reasons(conn, counts["failed"])
     finally:
         if owns:
@@ -78,7 +81,7 @@ def run(env=None, connection=None, output=print):
         "MAIL_OUTCOME_AUDIT: historical_smtp_accepted={accepted}; "
         "failed={failed}; delayed={delayed}; matched_replies={replies}; "
         "delivery_confirmed=unverified; remaining_acceptances_not_proven_delivered={unverified_delivery}; "
-        "sender_paused={paused}; new_business_smtp_sent=0".format(**counts))
+        "sender_paused={paused}; history_incomplete={history_incomplete}; new_business_smtp_sent=0".format(**counts))
     output("MAIL_FAILURE_REASONS: " +
            "; ".join(k + "=" + str(reasons[k]) for k in REASON_KEYS) +
            "; addresses_redacted=1; business_mail_sent=0")
