@@ -92,6 +92,8 @@ class MailWatchSafetyTests(unittest.TestCase):
             def uid(self, op, *args):
                 calls.append(("uid", op))
                 if op == "SEARCH":
+                    if "FROM" in args:
+                        return "OK", [b"122"]
                     return "OK", [b"123"]
                 if op == "FETCH":
                     return "OK", [(b"1 (RFC822)", message()), b")"]
@@ -101,9 +103,10 @@ class MailWatchSafetyTests(unittest.TestCase):
         env = {"GMAIL_SENDER_ADDRESS":"synthetic@example.invalid", "GMAIL_APP_PASSWORD":"fixture"}
         result = read_delivery_messages(env, imap_factory=FakeIMAP)
         self.assertEqual(result[0][1], "failed")
-        self.assertEqual(len(result),1)
+        self.assertEqual(len(result),2)
         self.assertIn(("select","INBOX",True), calls)
-        self.assertEqual([c[1] for c in calls if c[0]=="uid"],["SEARCH","FETCH"])
+        self.assertEqual([c[1] for c in calls if c[0]=="uid"],
+                         ["SEARCH"] * 4 + ["FETCH"] * 2)
         self.assertNotIn("STORE",str(calls))
         self.assertNotIn("SMTP",str(calls))
 
