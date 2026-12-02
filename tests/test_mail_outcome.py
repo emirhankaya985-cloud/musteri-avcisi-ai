@@ -55,6 +55,19 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(result["unknown"],4)
         self.assertNotIn("secret-unknown-raw-error",repr(result))
 
+    def test_empty_cutover_history_is_not_healthy(self):
+        class EmptyCursor(DummyCursor):
+            def fetchone(self): return (0, 0, 0, 0)
+            def fetchall(self): return []
+        class EmptyConnection:
+            def cursor(self): return EmptyCursor()
+        messages = []
+        state = run(env={'GITHUB_ACTIONS':'true'}, connection=EmptyConnection(),
+                    output=messages.append)
+        self.assertTrue(state['paused'])
+        self.assertTrue(state['history_incomplete'])
+        self.assertIn('history_incomplete=True', messages[0])
+
     def test_private_aggregate_only_no_smtp(self):
         messages = []
         state = run(env={}, connection=DummyConnection(), output=messages.append)
