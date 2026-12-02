@@ -49,7 +49,15 @@ def draft_mail(lead, env, opener=urlopen):
         raise RuntimeError('AI draft failed; sensitive details redacted') from None
 
 
+def mail_history_blocked(env):
+    """A production cutover must not silently discard suppression history."""
+    return (env.get('GITHUB_ACTIONS') == 'true'
+            and env.get('MAIL_HISTORY_RECONCILED') != 'true')
+
+
 def send_mail(draft, env, smtp_factory=None):
+    if mail_history_blocked(env):
+        raise RuntimeError('Business mail paused: prior history not reconciled')
     if env.get('OWNER_APPROVED_MAIL_ENABLED') != 'true':
         raise RuntimeError('Owner-approved mail disabled')
     if not valid_recipient(draft.get('recipient')):
@@ -213,6 +221,8 @@ class MailStore:
                 return claim
 
     def send(self, lead_id, message_id, draft_id, env):
+        if mail_history_blocked(env):
+            raise RuntimeError('Business mail paused: prior history not reconciled')
         if env.get('OWNER_APPROVED_MAIL_ENABLED') != 'true':
             raise RuntimeError('Owner-approved mail disabled')
         sender_credentials(env)

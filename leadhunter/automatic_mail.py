@@ -10,7 +10,7 @@ from datetime import datetime
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 from functools import wraps
-from .outreach import draft_mail, send_mail, valid_recipient
+from .outreach import draft_mail, send_mail, valid_recipient, mail_history_blocked
 from .gmail_selftest import sender_credentials
 
 
@@ -43,6 +43,8 @@ def _same_official_host(website, source_url):
 
 
 def check_config(env):
+    if mail_history_blocked(env):
+        raise RuntimeError('Business mail paused: prior history not reconciled')
     if env.get('AUTO_MAIL_ENABLED') != 'true':
         raise RuntimeError('Automatic mail is disabled')
     if not env.get('REVIEW_DATABASE_URL'):
@@ -354,7 +356,7 @@ def deliver(lead, store, env, opener, mail_sender=send_mail):
     # This function is the last pre-SMTP boundary, not just an orchestration
     # helper. Never prepare, claim or send when the global safety switch is off,
     # even if a different caller accidentally invokes deliver directly.
-    if env.get('AUTO_MAIL_ENABLED') != 'true':
+    if env.get('AUTO_MAIL_ENABLED') != 'true' or mail_history_blocked(env):
         return 'paused'
     record = store.prepare(lead,env,opener)
     if not record or record['state'] != 'draft':

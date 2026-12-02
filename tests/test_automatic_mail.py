@@ -43,6 +43,20 @@ class AutomaticMailTests(unittest.TestCase):
                   'MAIL_AI_API_KEY':'fixture','MAIL_AI_MODEL':'fixture','MAIL_AI_URL':'https://example.invalid',
                   'TELEGRAM_BOT_TOKEN':'fixture','TELEGRAM_CHAT_ID':'123'}
 
+    def test_production_history_cutover_blocks_smtp_before_claim(self):
+        from leadhunter.outreach import mail_history_blocked, send_mail
+        env = {**self.env, 'GITHUB_ACTIONS': 'true'}
+        self.assertTrue(mail_history_blocked(env))
+        with self.assertRaisesRegex(RuntimeError, 'history not reconciled'):
+            check_config(env)
+        with self.assertRaisesRegex(RuntimeError, 'history not reconciled'):
+            send_mail({}, env)
+        from unittest.mock import MagicMock
+        store = MagicMock()
+        self.assertEqual(deliver({}, store, env, None), 'paused')
+        store.prepare.assert_not_called()
+        self.assertFalse(mail_history_blocked({**env, 'MAIL_HISTORY_RECONCILED': 'true'}))
+
     def test_configuration_must_be_complete_before_network_and_quota_has_no_five_ceiling(self):
         check_config(self.env)
         check_config({**self.env,'AUTO_MAIL_DAILY_LIMIT':'0'})
