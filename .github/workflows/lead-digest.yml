@@ -127,6 +127,7 @@ jobs:
           # eligibility; recipient, duplicate, daily quota and reputation gates remain.
           # Current historical sender circuit still blocks SMTP while unhealthy.
           AUTO_MAIL_ENABLED: ${{ github.event_name == 'schedule' && 'true' || 'false' }}
+          MAIL_HISTORY_RECONCILED: ${{ vars.MAIL_HISTORY_RECONCILED }}
           MAIL_PREVIEW_IN_TELEGRAM: 'false'
           AUTO_MAIL_DAILY_LIMIT: '5'
           MAIL_DRAFT_MODE: template
