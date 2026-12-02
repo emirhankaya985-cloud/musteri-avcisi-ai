@@ -20,7 +20,9 @@ on:
   # Never start an extra scan merely because workflow code changed.
   schedule:
     # Stagger scheduler recovery opportunities; Neon admits only one scan per UTC hour.
-    - cron: '13,33,53 * * * *'
+    - cron: '13 * * * *'
+    - cron: '33 * * * *'
+    - cron: '53 * * * *'
 permissions:
   contents: write
 concurrency:
