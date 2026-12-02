@@ -58,7 +58,8 @@ class ControlSafetyTests(unittest.TestCase):
     def test_outreach_is_business_only_bounded_and_keeps_other_mail_paths_off(self):
         root=Path(__file__).parents[1]/".github/workflows"
         scheduled=(root/"lead-digest.yml").read_text(encoding="utf-8")
-        self.assertIn("AUTO_MAIL_ENABLED: ${{ github.event_name != 'push' && 'true' || 'false' }}",scheduled)
+        self.assertIn("AUTO_MAIL_ENABLED: ${{ github.event_name == 'schedule' && 'true' || 'false' }}",scheduled)
+        self.assertIn("if: needs.claim-scan-slot.outputs.should_run == 'true'",scheduled)
         self.assertNotIn("AUTO_MAIL_ENABLED: 'false'",scheduled)
         for name in ("verified-mail-batch.yml",):
             source=(root/name).read_text(encoding="utf-8")

@@ -1,0 +1,10 @@
+services:
+  - type: cron
+    name: musteri-avcisi-schedule-recovery
+    runtime: python
+    schedule: '45 * * * *'
+    buildCommand: 'true'
+    startCommand: python tools/render_schedule_dispatch.py
+    envVars:
+      - key: GITHUB_ACTIONS_DISPATCH_TOKEN
+        sync: false

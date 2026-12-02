@@ -32,11 +32,9 @@ jobs:
           if not dsn:
               raise SystemExit("MIGRATION_BLOCKED: REVIEW_DATABASE_URL is unavailable")
 
-          migrations = (
-              ("014", Path("migrations/014_duplicate_confidence_audit.sql")),
-              ("015", Path("migrations/015_owner_daily_report_provenance.sql")),
-              ("016", Path("migrations/016_owner_province_scan_coverage.sql")),
-              ("017", Path("migrations/017_owner_lead_lifecycle.sql")),
+          migrations = tuple(
+              (path.stem[:3], path)
+              for path in sorted(Path("migrations").glob("[0-9][0-9][0-9]_*.sql"))
           )
           try:
               with psycopg.connect(dsn) as conn:
@@ -45,18 +43,18 @@ jobs:
                           cur.execute("SET LOCAL lock_timeout = '5s'")
                           cur.execute("SET LOCAL statement_timeout = '30s'")
                           cur.execute("SELECT pg_advisory_xact_lock(%s)", (985402618,))
+                          for version, path in migrations:
+                              sql = path.read_text(encoding="utf-8")
+                              cur.execute(sql)
+                              digest = hashlib.sha256(sql.encode("utf-8")).hexdigest()
+                              print(f"MIGRATION_STAGED version={version} sha256={digest}")
+
                           cur.execute(
                               "SELECT to_regclass('public.owner_leads'), "
                               "to_regclass('public.owner_duplicate_review_pairs'), "
                               "to_regclass('public.owner_daily_report_receipts')")
                           if any(value is None for value in cur.fetchone()):
                               raise RuntimeError("Expected owner CRM tables are absent")
-
-                          for version, path in migrations:
-                              sql = path.read_text(encoding="utf-8")
-                              cur.execute(sql)
-                              digest = hashlib.sha256(sql.encode("utf-8")).hexdigest()
-                              print(f"MIGRATION_STAGED version={version} sha256={digest}")
 
                           cur.execute(
                               "SELECT count(*) = 2 FROM information_schema.columns "
