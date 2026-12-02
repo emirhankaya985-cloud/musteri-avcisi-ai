@@ -213,10 +213,22 @@ def read_delivery_messages(env, imap_factory=None, days=35):
         status, data = imap.uid("SEARCH", None, "SINCE", cutoff)
         if status != "OK":
             raise RuntimeError("Gmail search unavailable")
-        uids = (data[0] or b"").split()[-200:]
+        # Keep a bounded recent-message window for replies, but also look
+        # for DSNs independently so busy inboxes cannot hide older bounces.
+        uids = set((data[0] or b"").split()[-200:])
+        for sender in sorted(BOUNCE_SENDERS):
+            status, found = imap.uid("SEARCH", None, "SINCE", cutoff,
+                                     "FROM", '"' + sender + '"')
+            if status != "OK":
+                raise RuntimeError("Gmail delivery notice search unavailable")
+            uids.update((found[0] or b"").split())
+        # Fail visibly instead of silently dropping notice evidence.
+        if len(uids) > 1000:
+            raise RuntimeError("Gmail feedback backlog exceeds safe scan limit")
+        uids = sorted(uids, key=int)
         results = []
         for uid in uids:
-            status, result = imap.uid("FETCH", uid, "(RFC822)")
+            status, result = imap.uid("FETCH", uid, "(BODY.PEEK[])")
             if status != "OK":
                 raise RuntimeError("Gmail read failed")
             raw = next((part[1] for part in result if isinstance(part, tuple)
