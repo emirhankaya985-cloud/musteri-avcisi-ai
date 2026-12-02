@@ -79,6 +79,18 @@ class MailRecoveryTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     remediation_report(counts, reason_counts)
 
+    def test_empty_cutover_history_remains_paused(self):
+        class EmptyCursor(DummyCursor):
+            def fetchone(self): return (0, 0, 0, 0)
+            def fetchall(self): return []
+        class EmptyConnection:
+            def cursor(self): return EmptyCursor()
+        report = run(env={'GITHUB_ACTIONS':'true'}, connection=EmptyConnection(),
+                     output=lambda _: None)
+        self.assertTrue(report['paused'])
+        self.assertTrue(report['history_incomplete'])
+        self.assertFalse(report['unlock_authorized'])
+
     def test_run_outputs_no_private_addresses_or_message_content(self):
         messages = []
         report = run(env={}, connection=DummyConnection(), output=messages.append)
