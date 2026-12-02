@@ -54,7 +54,7 @@ def verify_config() -> None:
     assert "secrets.TELEGRAM_CHAT_ID" in digest
     assert "python -m leadhunter.daily_scan" in digest
     assert "DIGEST_DAILY_GUARD: 'false'" in digest
-    assert "AUTO_MAIL_ENABLED: ${{ github.event_name != 'push' && 'true' || 'false' }}" in digest
+    assert "AUTO_MAIL_ENABLED: ${{ github.event_name == 'schedule' && 'true' || 'false' }}" in digest
     assert "AUTO_MAIL_DAILY_LIMIT: '5'" in digest
     assert "GMAIL_SENDER_ADDRESS: ${{ secrets.GMAIL_SENDER_ADDRESS }}" in digest
     assert "GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}" in digest
