@@ -109,7 +109,8 @@ def dry_run(conn=None, env=None):
             if (verified and not history and status == "review" and
                     auto.get("email_check", data.get("email_check")) == "mx_present"):
                 sendable += 1
-        paused = accepted >= 10 and failed * 100 >= accepted * 15
+        from .outreach import mail_history_blocked
+        paused = mail_history_blocked(env) or (accepted >= 10 and failed * 100 >= accepted * 15)
         if paused:
             sendable = 0
         result = dict(total=total,contacts=contacts,audited=reviewed,
