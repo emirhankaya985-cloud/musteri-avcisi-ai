@@ -3,7 +3,7 @@ on:
   # Check for fresh public OSM snapshots in the user-requested Istanbul window.
   # A one-day source-age gate avoids re-downloading an unchanged country file.
   schedule:
-    - cron: '5 9-14 * * *'
+    - cron: '5 9 * * *'
   workflow_dispatch:
   push:
     branches: [main]
