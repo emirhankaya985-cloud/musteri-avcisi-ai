@@ -1,0 +1,121 @@
+import json
+from datetime import datetime, timezone
+import unittest
+
+from tools.render_schedule_watchdog import (
+    API_ROOT,
+    SCAN_WORKFLOW,
+    SOURCE_WORKFLOW,
+    _expected_slots,
+    _matching_runs,
+    fallback_needed,
+    run,
+)
+
+
+class Response:
+    def __init__(self, body=b"", status=200):
+        self.body = body
+        self.status = status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def read(self):
+        return self.body
+
+
+class RenderScheduleWatchdogTests(unittest.TestCase):
+    def test_only_dispatch_slots_inside_user_window_after_grace(self):
+        before = datetime(2026, 12, 4, 9, 9, tzinfo=timezone.utc)
+        self.assertEqual(_expected_slots(before), [])
+
+        source_due = datetime(2026, 12, 4, 9, 10, tzinfo=timezone.utc)
+        self.assertEqual(_expected_slots(source_due), [
+            (SOURCE_WORKFLOW,
+             datetime(2026, 12, 4, 9, 5, tzinfo=timezone.utc)),
+        ])
+
+        scan_due = datetime(2026, 12, 4, 9, 18, tzinfo=timezone.utc)
+        self.assertEqual(_expected_slots(scan_due), [
+            (SOURCE_WORKFLOW,
+             datetime(2026, 12, 4, 9, 5, tzinfo=timezone.utc)),
+            (SCAN_WORKFLOW,
+             datetime(2026, 12, 4, 9, 13, tzinfo=timezone.utc)),
+        ])
+
+        end_of_window = datetime(2026, 12, 4, 14, 0,
+                                 tzinfo=timezone.utc)
+        self.assertEqual(_expected_slots(end_of_window), [])
+
+    def test_run_matching_is_limited_to_main_and_expected_slot(self):
+        slot = datetime(2026, 12, 4, 9, 13, tzinfo=timezone.utc)
+        payload = {"workflow_runs": [
+            {"event": "schedule", "head_branch": "main",
+             "created_at": "2026-12-04T09:14:00Z", "status": "completed",
+             "conclusion": "success"},
+            {"event": "push", "head_branch": "main",
+             "created_at": "2026-12-04T09:15:00Z", "status": "completed",
+             "conclusion": "success"},
+            {"event": "schedule", "head_branch": "other",
+             "created_at": "2026-12-04T09:16:00Z", "status": "completed",
+             "conclusion": "success"},
+            {"event": "schedule", "head_branch": "main",
+             "created_at": "2026-12-04T10:13:00Z", "status": "completed",
+             "conclusion": "success"},
+        ]}
+        self.assertEqual(len(_matching_runs(payload, slot)), 1)
+
+    def test_fallback_skips_pending_or_successful_runs_and_never_repeats_dispatch(self):
+        self.assertTrue(fallback_needed([]))
+        self.assertFalse(fallback_needed([{
+            "event": "schedule", "status": "in_progress",
+        }]))
+        self.assertFalse(fallback_needed([{
+            "event": "schedule", "status": "completed",
+            "conclusion": "success",
+        }]))
+        self.assertTrue(fallback_needed([{
+            "event": "schedule", "status": "completed",
+            "conclusion": "failure",
+        }]))
+        self.assertFalse(fallback_needed([{
+            "event": "workflow_dispatch", "status": "completed",
+            "conclusion": "failure",
+        }]))
+
+    def test_missing_token_fails_before_network(self):
+        called = []
+        with self.assertRaisesRegex(RuntimeError, "DISPATCH_TOKEN is required"):
+            run(datetime(2026, 12, 4, 9, 18, tzinfo=timezone.utc),
+                env={}, opener=lambda *_a, **_k: called.append(True))
+        self.assertEqual(called, [])
+
+    def test_only_missing_source_and_scan_workflows_are_dispatched(self):
+        calls = []
+
+        def opener(request, timeout):
+            calls.append((request.method, request.full_url))
+            if request.method == "GET":
+                return Response(json.dumps({"workflow_runs": []}).encode())
+            return Response(status=204)
+
+        messages = []
+        run(datetime(2026, 12, 4, 9, 18, tzinfo=timezone.utc),
+            env={"GITHUB_ACTIONS_DISPATCH_TOKEN": "dummy-test-token"},
+            opener=opener, output=messages.append)
+
+        posts = [url for method, url in calls if method == "POST"]
+        self.assertEqual(posts, [
+            f"{API_ROOT}/actions/workflows/{SOURCE_WORKFLOW}/dispatches",
+            f"{API_ROOT}/actions/workflows/{SCAN_WORKFLOW}/dispatches",
+        ])
+        self.assertFalse(any("execute-outreach" in url for url in posts))
+        self.assertTrue(all("dummy-test-token" not in msg for msg in messages))
+
+
+if __name__ == "__main__":
+    unittest.main()
