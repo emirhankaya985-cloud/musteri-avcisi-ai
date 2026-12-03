@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - '.github/ops/one-time-geofabrik-coverage-20261116.txt'
+      - '.github/ops/one-time-empty-crm-backfill-20261203.txt'
   workflow_dispatch:
     inputs:
       backfill_empty_crm:
