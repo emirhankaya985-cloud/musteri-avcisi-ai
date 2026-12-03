@@ -1,0 +1,5 @@
+One-time request to bootstrap the empty private Müşteri Avcısı CRM from the
+current verified OpenStreetMap Geofabrik snapshot using the guarded 402-cell
+backfill path. This is a distinct trigger; leave the historical coverage
+marker unchanged. No business email or Telegram message may be sent.
+After merging this file, do not edit it again or redownload the country PBF.
