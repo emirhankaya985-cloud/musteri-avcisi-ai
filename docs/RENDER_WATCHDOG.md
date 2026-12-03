@@ -1,7 +1,30 @@
-# Render schedule watchdog
+# Data schedule watchdogs
 
-The optional Render Cron job backs up only the two data workflows below. It
-does not dispatch the business-mail workflow.
+## GitHub Actions fallback
+
+The repository now runs `Data Schedule Watchdog` at `10,20 9-13 * * *` UTC.
+It uses the built-in `GITHUB_TOKEN` with only `actions: write` and
+`contents: read` permissions, then checks the native source-refresh and scan
+runs after a short grace period. If a scheduled run is absent or failed, it
+dispatches that data workflow once. GitHub permits `workflow_dispatch` events
+created with `GITHUB_TOKEN` to start workflow runs.
+
+This is a same-platform fallback: a GitHub outage or Actions availability
+problem can affect both the primary schedules and this check. It never
+dispatches `execute-outreach.yml` and cannot send business email. Email remains
+subject to the existing private eligibility, suppression, quota, de-duplication
+and sender-reputation controls.
+
+## Optional independent Render backup
+
+Render remains a separate cross-platform option for a failure affecting GitHub
+Actions itself. Service creation was rejected because the Render account needs
+billing information. If enabled later, it requires a repository-scoped GitHub
+token added directly to Render as `GITHUB_ACTIONS_DISPATCH_TOKEN`; this token
+must not be stored in the repository or shared in chat.
+
+The Render Cron job would back up only the two data workflows below. It does
+not dispatch the business-mail workflow.
 
 | Purpose | Istanbul time | UTC schedule | Workflow |
 | --- | --- | --- | --- |
