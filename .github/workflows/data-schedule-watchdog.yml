@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
+      - uses: actions/checkout@v4
       - name: Check and recover missed data workflows
         env:
           GITHUB_ACTIONS_DISPATCH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
