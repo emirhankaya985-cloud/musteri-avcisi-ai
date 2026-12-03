@@ -177,13 +177,112 @@ def safe_metadata(env):
         raise RuntimeError("Verified run ID and SHA256 digest are required")
     if (env.get("AUTO_MAIL_ENABLED") != "false"
             or env.get("OWNER_APPROVED_MAIL_ENABLED") != "false"
-            or env.get("OWNER_NEW_LEAD_NOTICES") != "false"):
+            or env.get("OWNER_NEW_LEAD_NOTICES") != "false"
+            or env.get("OWNER_HOURLY_SUMMARY") != "false"
+            or env.get("MAIL_PREVIEW_IN_TELEGRAM") != "false"):
         raise RuntimeError("Snapshot research must have mail and notices locked OFF")
     timestamp=snapshot_timestamp(env.get("OSM_SNAPSHOT_TIMESTAMP"))
     file=Path(env.get("OSM_PILOT_FILE",""))
     if not file.is_file() or file.stat().st_size<4096:
         raise RuntimeError("Actual nonempty pilot PBF required")
     return run,digest,timestamp,file
+
+
+def _assert_empty_crm_backfill_target(db, digest):
+    """Allow resumable bootstrap only for the same snapshot and known-empty CRM."""
+    with db.transaction():
+        with db.cursor() as cur:
+            cur.execute("SELECT count(*),count(DISTINCT snapshot_sha256) "
+                        "FROM public.owner_osm_tile_snapshot_provenance")
+            provenance_count, distinct_sources = map(int, cur.fetchone())
+            cur.execute("SELECT count(*) FROM public.owner_leads")
+            lead_count = int(cur.fetchone()[0])
+    if provenance_count > 402:
+        raise RuntimeError("Bootstrap provenance exceeds the verified 402-cell pilot")
+    if provenance_count == 0 and lead_count:
+        raise RuntimeError("CRM is not empty and has no bootstrap provenance; refusing backfill")
+    if provenance_count and distinct_sources != 1:
+        raise RuntimeError("Existing bootstrap tiles contain mixed snapshot sources")
+    if provenance_count:
+        with db.cursor() as cur:
+            cur.execute("SELECT snapshot_sha256 FROM public.owner_osm_tile_snapshot_provenance "
+                        "ORDER BY region,tile_index LIMIT 1")
+            source = cur.fetchone()
+        if not source or source[0] != digest:
+            raise RuntimeError("Resume requires the exact verified snapshot digest")
+    return provenance_count
+
+
+def _backfill_completed_pilot(db, features, run_id, digest, source_at, ledger):
+    """Import a verified historical snapshot without rewinding public tile progress."""
+    data = _load(ledger)
+    total_cells = 0
+    for index, area_text in enumerate(PILOT_BBOXES, 1):
+        slot = f"pilot_{index}_of_8"
+        area = bbox_parse(area_text)
+        total = tile_total(area)
+        total_cells += total
+        saved = data["regions"].get(slot)
+        if not saved or saved["total"] != total or saved["next"] != total:
+            raise RuntimeError("Empty-CRM backfill requires all existing public cells complete")
+    if total_cells != 402:
+        raise RuntimeError("Backfill geometry is not the verified 402-cell pilot")
+
+    done = inserted = 0
+    for index, area_text in enumerate(PILOT_BBOXES, 1):
+        slot = f"pilot_{index}_of_8"
+        area = bbox_parse(area_text)
+        for tile_index in range(tile_total(area)):
+            cell = tile_bbox(area, tile_index)
+            leads = matching_cells(features, cell)
+            with db.transaction():
+                with db.cursor() as cur:
+                    cur.execute(
+                        "SELECT snapshot_sha256 FROM public.owner_osm_tile_snapshot_provenance "
+                        "WHERE region=%s AND tile_index=%s FOR UPDATE",
+                        (slot, tile_index))
+                    prior = cur.fetchone()
+                    if prior:
+                        if prior[0] != digest:
+                            raise RuntimeError("Cell provenance belongs to a different snapshot")
+                        continue
+                    added = 0
+                    for lead, _geometry in leads:
+                        cur.execute(
+                            "INSERT INTO public.owner_leads(osm_id,lead_data,status) "
+                            "VALUES (%s,%s::jsonb,'review') "
+                            "ON CONFLICT(osm_id) DO NOTHING RETURNING osm_id",
+                            (lead["id"], json.dumps(lead, ensure_ascii=False)))
+                        added += int(cur.fetchone() is not None)
+                    cur.execute(
+                        "INSERT INTO public.owner_osm_tile_snapshot_provenance "
+                        "(region,tile_index,snapshot_sha256,source_data_at,"
+                        "candidate_count,inserted_count,run_id,verified_at) "
+                        "VALUES (%s,%s,%s,%s,%s,%s,%s,now())",
+                        (slot, tile_index, digest, source_at, len(leads), added, run_id))
+                    cur.execute(
+                        "UPDATE public.owner_osm_tile_ledger SET state='confirmed',"
+                        "reason=NULL,last_observed_run_id=%s,updated_at=now() "
+                        "WHERE region=%s AND tile_index=%s RETURNING region",
+                        (run_id, slot, tile_index))
+                    if cur.fetchone() is None:
+                        raise RuntimeError("Private source tile row missing")
+            done += 1
+            inserted += added
+
+    with db.cursor() as cur:
+        cur.execute("SELECT count(*),count(DISTINCT snapshot_sha256) "
+                    "FROM public.owner_osm_tile_snapshot_provenance")
+        verified_count, distinct_sources = map(int, cur.fetchone())
+    if verified_count != 402 or distinct_sources != 1:
+        raise RuntimeError("CRM snapshot backfill did not verify all 402 cells")
+    output = ("SNAPSHOT_CRM_BACKFILL: confirmed=" + str(done) +
+              "; already_confirmed=" + str(402-done) +
+              "; new_crm=" + str(inserted) +
+              "; candidate_features=" + str(len(features)) +
+              "; source=Geofabrik_PBF; sha256_verified=1; historical_snapshot=1; "
+              "public_tile_cursor_modified=0; business_mail_sent=0; telegram_sent=0")
+    return done, inserted, output
 
 
 def run(env=None,output=print,conn=None):
@@ -197,6 +296,13 @@ def run(env=None,output=print,conn=None):
     db=connect_private_database(env.get("REVIEW_DATABASE_URL")) if owned else conn
     done=inserted=0
     try:
+        if env.get("OSM_BACKFILL_COMPLETE_CELLS") == "true":
+            _assert_empty_crm_backfill_target(db, sha256)
+            done, inserted, summary = _backfill_completed_pilot(
+                db, features, run_id, sha256, source_at, ledger)
+            output(summary)
+            return done, inserted
+
         data=_load(ledger)
         for i,region in enumerate(PILOT_BBOXES,1):
             slot=f"pilot_{i}_of_8"
