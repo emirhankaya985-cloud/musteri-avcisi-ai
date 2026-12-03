@@ -58,9 +58,9 @@ class ControlSafetyTests(unittest.TestCase):
     def test_outreach_is_business_only_bounded_and_keeps_other_mail_paths_off(self):
         root=Path(__file__).parents[1]/".github/workflows"
         scheduled=(root/"lead-digest.yml").read_text(encoding="utf-8")
-        self.assertIn("AUTO_MAIL_ENABLED: ${{ github.event_name == 'schedule' && 'true' || 'false' }}",scheduled)
+        self.assertIn("AUTO_MAIL_ENABLED: 'false'",scheduled)
         self.assertIn("if: needs.claim-scan-slot.outputs.should_run == 'true'",scheduled)
-        self.assertNotIn("AUTO_MAIL_ENABLED: 'false'",scheduled)
+        self.assertNotIn("AUTO_MAIL_ENABLED: ${{ github.event_name == 'schedule' && 'true' || 'false' }}",scheduled)
         for name in ("verified-mail-batch.yml",):
             source=(root/name).read_text(encoding="utf-8")
             self.assertIn("AUTO_MAIL_ENABLED: 'false'", source)
@@ -70,8 +70,9 @@ class ControlSafetyTests(unittest.TestCase):
         self.assertIn("'openpyxl==3.1.5'",outreach)
         self.assertLess(outreach.index("Install offline acceptance"),
                         outreach.index("Verify offline acceptance before sending"))
-        self.assertIn("MAIL_BATCH_LIMIT: '5'",outreach)
-        self.assertIn("AUTO_MAIL_DAILY_LIMIT: '5'",outreach)
+        self.assertIn("MAIL_BATCH_LIMIT: '1'",outreach)
+        self.assertIn("AUTO_MAIL_DAILY_LIMIT: '6'",outreach)
+        self.assertIn("MAIL_HISTORY_RECONCILED: 'true'",outreach)
         self.assertIn("recipient_audit --dry-run",outreach)
         self.assertIn("GMAIL_SENDER_ADDRESS: ${{ secrets.GMAIL_SENDER_ADDRESS }}",outreach)
         self.assertIn("GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}",outreach)
