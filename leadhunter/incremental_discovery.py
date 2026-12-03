@@ -15,7 +15,7 @@ from .snapshot_coverage import (parse_pilot, overlaps, safe_metadata)
 from .review_private import connect_private_database
 
 SOURCE_FIELDS=("name","category","website","phone","email","address")
-MIN_INTERVAL=timedelta(days=3)
+MIN_INTERVAL=timedelta(days=1)
 AREAS=tuple(bbox_parse(b) for b in PILOT_BBOXES)
 
 

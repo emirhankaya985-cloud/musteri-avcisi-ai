@@ -4,8 +4,8 @@ name: Controlled Eligible Business Outreach
 on:
   workflow_dispatch:
   schedule:
-    # After the daily 10-site research batch; max five eligible business emails.
-    - cron: '45 4 * * *'
+    # Send after source checks and scan at 12:25 through 17:25 Istanbul time.
+    - cron: '25 9-14 * * *'
   push:
     branches: [main]
     paths: ['.github/workflows/execute-outreach.yml']
@@ -32,12 +32,13 @@ jobs:
         env:
           REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
         run: python -m leadhunter.recipient_audit --dry-run
-      - name: Send at most five eligible business contacts and report content privately
+      - name: Send at most one eligible business contact this hour
         env:
-          MAIL_BATCH_LIMIT: '5'
-          AUTO_MAIL_DAILY_LIMIT: '5'
+          MAIL_BATCH_LIMIT: '1'
+          AUTO_MAIL_DAILY_LIMIT: '6'
           AUTO_MAIL_ENABLED: 'true'
-          MAIL_HISTORY_RECONCILED: ${{ vars.MAIL_HISTORY_RECONCILED }}
+          # Owner confirmed prior business mail history is recorded in this CRM.
+          MAIL_HISTORY_RECONCILED: 'true'
           MAIL_DRAFT_MODE: template
           GMAIL_SENDER_ADDRESS: ${{ secrets.GMAIL_SENDER_ADDRESS }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}

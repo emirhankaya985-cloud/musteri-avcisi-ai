@@ -68,13 +68,14 @@ def sample(lead_id,name,location,website=""):
 class IncrementalDiscoveryTests(unittest.TestCase):
     def setUp(self):
         self.older=datetime(2026,11,15,21,22,28,tzinfo=timezone.utc)
-        self.newer=self.older+timedelta(days=3,hours=2)
+        self.newer=self.older+timedelta(days=1,hours=2)
 
     def test_freshness_preflight_respects_minimum_source_interval(self):
         db=FakeConn(self.older)
         with patch("leadhunter.incremental_discovery.source_latest",
                    side_effect=lambda x:x.latest):
-            self.assertFalse(due(db,now=self.older+timedelta(days=1)))
+            self.assertFalse(due(db,now=self.older+timedelta(hours=23,minutes=59)))
+            self.assertTrue(due(db,now=self.older+timedelta(days=1)))
             self.assertTrue(due(db,now=self.newer))
             with self.assertRaisesRegex(RuntimeError,"future-dated"):
                 due(db,now=self.older-timedelta(minutes=1))
