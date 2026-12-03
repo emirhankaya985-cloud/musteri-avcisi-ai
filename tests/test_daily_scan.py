@@ -58,7 +58,7 @@ class DailyScannerTests(unittest.TestCase):
         root=Path(__file__).resolve().parents[1]
         source=(root/".github/workflows/lead-digest.yml").read_text(encoding="utf-8")
         mail=(root/"leadhunter/automatic_mail.py").read_text(encoding="utf-8")
-        self.assertIn("cron: '13 9-14 * * *'",source)
+        self.assertIn("cron: '13 9-13 * * *'",source)
         self.assertNotIn("cron: '23 7 * * 1-5'",source)
         self.assertIn("AUTO_MAIL_ENABLED: 'false'",source)
         self.assertIn("MAIL_HISTORY_RECONCILED: 'true'",source)

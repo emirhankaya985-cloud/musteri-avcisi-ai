@@ -16,11 +16,11 @@ on:
       - '.github/ops/one-time-scan-acceptance-20261114.txt'
       - '.github/ops/one-time-freshness-recovery-20261129.txt'
       - '.github/ops/one-time-midday-run-20261203.txt'
-  # User-requested Istanbul window: 12:13 through 17:13 local time daily.
-  # UTC+3; six opportunities, and Neon admits only one scan per UTC hour.
+  # User-requested Istanbul window: hourly scans at 12:13 through 16:13.
+  # Keep the final scan within the 12:00-17:00 window; UTC+3.
   # Never start an extra scan merely because workflow code changed.
   schedule:
-    - cron: '13 9-14 * * *'
+    - cron: '13 9-13 * * *'
 permissions:
   contents: write
 concurrency:
