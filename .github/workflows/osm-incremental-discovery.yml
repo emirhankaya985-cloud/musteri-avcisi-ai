@@ -1,9 +1,9 @@
 name: OSM Incremental Business Discovery (Private, No Outreach)
 on:
-  # Free Geofabrik country snapshot at most twice weekly, never hourly.
-  # The hourly job continues independent read-only operational checks.
+  # Check for fresh public OSM snapshots in the user-requested Istanbul window.
+  # A one-day source-age gate avoids re-downloading an unchanged country file.
   schedule:
-    - cron: '37 3 * * 1,4'
+    - cron: '5 9-14 * * *'
   workflow_dispatch:
   push:
     branches: [main]
