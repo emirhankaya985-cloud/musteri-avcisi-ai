@@ -61,18 +61,114 @@ class PbfSnapshotCoverageTests(unittest.TestCase):
                  "OSM_SNAPSHOT_TIMESTAMP":"2026-11-15T10:00:00Z",
                  "AUTO_MAIL_ENABLED":"false",
                  "OWNER_APPROVED_MAIL_ENABLED":"false",
-                 "OWNER_NEW_LEAD_NOTICES":"false"}
+                 "OWNER_NEW_LEAD_NOTICES":"false",
+                 "OWNER_HOURLY_SUMMARY":"false",
+                 "MAIL_PREVIEW_IN_TELEGRAM":"false"}
             with patch("leadhunter.snapshot_coverage.snapshot_timestamp",
                        return_value=datetime.now(timezone.utc)):
                 self.assertEqual(safe_metadata(env)[0],"43817606409")
                 for key in ("AUTO_MAIL_ENABLED","OWNER_APPROVED_MAIL_ENABLED",
-                            "OWNER_NEW_LEAD_NOTICES"):
+                            "OWNER_NEW_LEAD_NOTICES","OWNER_HOURLY_SUMMARY",
+                            "MAIL_PREVIEW_IN_TELEGRAM"):
                     copy=dict(env);copy[key]="true"
                     with self.assertRaises(RuntimeError):
                         safe_metadata(copy)
                 bad=dict(env);bad["OSM_SNAPSHOT_SHA256"]="x"*64
                 with self.assertRaises(RuntimeError):
                     safe_metadata(bad)
+
+    def test_empty_crm_backfill_scans_all_cells_without_rewinding_public_cursor(self):
+        class Cursor:
+            def __init__(self,db): self.db=db; self.answer=None
+            def __enter__(self): return self
+            def __exit__(self,*args): pass
+            def execute(self,sql,args=()):
+                self.answer=None
+                if sql.startswith("SELECT count(*),count(DISTINCT snapshot_sha256)"):
+                    digests={row[0] for row in self.db.provenance.values()}
+                    self.answer=(len(self.db.provenance),len(digests))
+                elif sql.startswith("SELECT count(*) FROM public.owner_leads"):
+                    self.answer=(len(self.db.leads),)
+                elif sql.startswith("SELECT snapshot_sha256 FROM public.owner_osm_tile_snapshot_provenance"):
+                    if args:
+                        self.answer=((self.db.provenance[(args[0],args[1])][0],)
+                                     if (args[0],args[1]) in self.db.provenance else None)
+                    else:
+                        self.answer=(next(iter(self.db.provenance.values()))[0],)
+                elif sql.startswith("INSERT INTO public.owner_leads"):
+                    lead_id=args[0]
+                    if lead_id not in self.db.leads:
+                        self.db.leads.add(lead_id)
+                        self.answer=(lead_id,)
+                elif sql.startswith("INSERT INTO public.owner_osm_tile_snapshot_provenance"):
+                    region,tile,digest,source_at,candidates,added,run_id=args
+                    self.db.provenance[(region,tile)]=(digest,candidates,added,run_id)
+                elif sql.startswith("UPDATE public.owner_osm_tile_ledger"):
+                    self.answer=(args[1],) if (args[1],args[2]) in self.db.tiles else None
+                else:
+                    raise AssertionError("Unexpected SQL in snapshot backfill: "+sql[:80])
+            def fetchone(self): return self.answer
+        class DB:
+            def __init__(self):
+                self.leads=set();self.provenance={};self.tiles=set()
+                for i,box in enumerate(PILOT_BBOXES,1):
+                    for j in range(tile_total(bbox_parse(box))):
+                        self.tiles.add((f"pilot_{i}_of_8",j))
+            @contextmanager
+            def transaction(self): yield self
+            def cursor(self): return Cursor(self)
+            def close(self): pass
+
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/"tiles.json"
+            regions={}
+            for i,box in enumerate(PILOT_BBOXES,1):
+                total=tile_total(bbox_parse(box))
+                regions[f"pilot_{i}_of_8"]={"next":total,"total":total,
+                                             "cycle":0,"stalls":0}
+            path.write_text(json.dumps({"version":1,"regions":regions}))
+            cursor_before=path.read_bytes()
+            tile=tile_bbox(bbox_parse(PILOT_BBOXES[0]),0)
+            lat=(tile[0]+tile[2])/2;lon=(tile[1]+tile[3])/2
+            lead={"id":"node/3800000001","name":"Synthetic flower",
+                  "category":"Çiçekçi","website":"","phone":"",
+                  "address":"","email":"","score":75}
+            features={lead["id"]:(lead,(lat,lon,lat,lon))}
+            pbf=Path(td)/"pilot.pbf";pbf.write_bytes(b"0"*4097)
+            env={"GITHUB_RUN_ID":"43817606409","OSM_PILOT_FILE":str(pbf),
+                 "OSM_SNAPSHOT_SHA256":"a"*64,
+                 "OSM_SNAPSHOT_TIMESTAMP":datetime.now(timezone.utc).isoformat(),
+                 "AUTO_MAIL_ENABLED":"false","OWNER_APPROVED_MAIL_ENABLED":"false",
+                 "OWNER_NEW_LEAD_NOTICES":"false","OWNER_HOURLY_SUMMARY":"false",
+                 "MAIL_PREVIEW_IN_TELEGRAM":"false","OSM_BACKFILL_COMPLETE_CELLS":"true",
+                 "TILE_PROGRESS_FILE":str(path)}
+            db=DB()
+            with patch("leadhunter.snapshot_coverage.parse_pilot",
+                       return_value=(features,{"node":1,"way":1,"relation":0})):
+                first=run(env=env,conn=db,output=lambda _:None)
+                self.assertEqual(first,(402,1))
+                self.assertEqual(len(db.provenance),402)
+                self.assertEqual(db.leads,{lead["id"]})
+                self.assertEqual(path.read_bytes(),cursor_before)
+                self.assertEqual(run(env=env,conn=db,output=lambda _:None),(0,0))
+                self.assertEqual(path.read_bytes(),cursor_before)
+
+    def test_empty_crm_backfill_refuses_unproven_existing_crm(self):
+        class Cursor:
+            def __init__(self,leads): self.leads=leads;self.answer=None
+            def __enter__(self): return self
+            def __exit__(self,*args): pass
+            def execute(self,sql,args=()):
+                self.answer=(0,0) if "snapshot_sha256" in sql else (self.leads,)
+            def fetchone(self): return self.answer
+        class DB:
+            def transaction(self): return self
+            def __enter__(self): return self
+            def __exit__(self,*args): pass
+            def cursor(self): return Cursor(1)
+        with self.assertRaisesRegex(RuntimeError,"CRM is not empty"):
+            from leadhunter.snapshot_coverage import _assert_empty_crm_backfill_target
+            _assert_empty_crm_backfill_target(DB(),"a"*64)
 
     def test_complete_tile_progress_after_private_durable_commit(self):
         class Cursor:

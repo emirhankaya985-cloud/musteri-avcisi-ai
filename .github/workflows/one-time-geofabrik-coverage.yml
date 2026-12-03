@@ -5,6 +5,12 @@ on:
     paths:
       - '.github/ops/one-time-geofabrik-coverage-20261116.txt'
   workflow_dispatch:
+    inputs:
+      backfill_empty_crm:
+        description: Import all verified cells into an empty CRM without changing the completed public cursor
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: write
 # The normal hourly owner scan and this snapshot writer share a single
@@ -65,6 +71,7 @@ jobs:
           OWNER_NEW_LEAD_NOTICES: 'false'
           OWNER_HOURLY_SUMMARY: 'false'
           MAIL_PREVIEW_IN_TELEGRAM: 'false'
+          OSM_BACKFILL_COMPLETE_CELLS: ${{ github.event_name == 'push' || inputs.backfill_empty_crm }}
         run: python -m leadhunter.snapshot_coverage
       - name: Mirror actual confirmed cells to private Neon
         if: always()
