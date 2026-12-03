@@ -1,0 +1,25 @@
+name: Data Schedule Watchdog
+
+on:
+  schedule:
+    # Check shortly after the native 12:05 refresh and hourly scan schedules.
+    - cron: '10,20 9-13 * * *'
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: data-schedule-watchdog
+  cancel-in-progress: false
+
+jobs:
+  check-missed-data-runs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check and recover missed data workflows
+        env:
+          GITHUB_ACTIONS_DISPATCH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/render_schedule_watchdog.py
