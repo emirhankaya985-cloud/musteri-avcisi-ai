@@ -1,0 +1,3 @@
+One-time push trigger for the first user-requested Istanbul midday discovery
+and controlled outreach run. This marker is intentionally distinct from
+existing acceptance markers. Do not edit or replay it after this run.
