@@ -8,7 +8,9 @@ on:
     - cron: '25 9-14 * * *'
   push:
     branches: [main]
-    paths: ['.github/workflows/execute-outreach.yml']
+    paths:
+      - '.github/workflows/execute-outreach.yml'
+      - '.github/ops/one-time-midday-run-20261203.txt'
 permissions:
   contents: read
 concurrency:
@@ -16,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   catch-up:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run-owner-outreach-20261029]')
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run-owner-outreach-20261029]') || contains(github.event.head_commit.message, '[run-midday-mail-20261203]')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
