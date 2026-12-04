@@ -41,8 +41,9 @@ jobs:
           MAIL_BATCH_LIMIT: '1'
           AUTO_MAIL_DAILY_LIMIT: '6'
           AUTO_MAIL_ENABLED: 'true'
-          # Owner confirmed prior business mail history is recorded in this CRM.
-          MAIL_HISTORY_RECONCILED: 'true'
+          # Historic 15 accepted / 4 failed deliveries are absent from this CRM.
+          # Keep the SMTP path closed until immutable history is reconciled.
+          MAIL_HISTORY_RECONCILED: 'false'
           MAIL_DRAFT_MODE: template
           GMAIL_SENDER_ADDRESS: ${{ secrets.GMAIL_SENDER_ADDRESS }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
@@ -50,4 +51,6 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           SCAN_BBOX: ${{ vars.SCAN_BBOX }}
-        run: python -m leadhunter.mail_batch
+        run: |
+          echo 'MAIL_PAUSED: historical SMTP and bounce ledger is not reconciled; no business SMTP will run.'
+          python -m leadhunter.mail_batch
