@@ -90,7 +90,7 @@ class RenderScheduleWatchdogTests(unittest.TestCase):
     def test_missing_token_fails_before_network(self):
         called = []
         with self.assertRaisesRegex(RuntimeError, "DISPATCH_TOKEN is required"):
-            run(datetime(2026, 12, 4, 9, 18, tzinfo=timezone.utc),
+            run(datetime(2026, 12, 4, 9, 25, tzinfo=timezone.utc),
                 env={}, opener=lambda *_a, **_k: called.append(True))
         self.assertEqual(called, [])
 
