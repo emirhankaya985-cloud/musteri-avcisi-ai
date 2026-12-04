@@ -1,0 +1,1 @@
+One-time owner-requested public OSM source refresh for 2026-12-04. No outreach: AUTO_MAIL_ENABLED=false, OWNER_APPROVED_MAIL_ENABLED=false, OWNER_NEW_LEAD_NOTICES=false. Preserve existing CRM deduplication and verified source checks.
