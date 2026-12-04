@@ -17,11 +17,12 @@ on:
       - '.github/ops/one-time-freshness-recovery-20261129.txt'
       - '.github/ops/one-time-midday-run-20261203.txt'
       - '.github/ops/one-time-manual-scan-20261204.txt'
-  # User-requested Istanbul window: hourly scans at 12:13 through 19:13.
+  # Retry each Istanbul hour at :13, :33 and :43 when GitHub drops events.
+  # The Neon scan-slot claim admits at most one scan per UTC hour.
   # Keep the final scan within the 12:00-20:00 window; UTC+3.
   # Never start an extra scan merely because workflow code changed.
   schedule:
-    - cron: '13 9-16 * * *'
+    - cron: '13,33,43 9-16 * * *'
 permissions:
   contents: write
 concurrency:
