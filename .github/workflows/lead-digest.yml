@@ -17,11 +17,11 @@ on:
       - '.github/ops/one-time-freshness-recovery-20261129.txt'
       - '.github/ops/one-time-midday-run-20261203.txt'
       - '.github/ops/one-time-manual-scan-20261204.txt'
-  # User-requested Istanbul window: hourly scans at 12:13 through 16:13.
-  # Keep the final scan within the 12:00-17:00 window; UTC+3.
+  # User-requested Istanbul window: hourly scans at 12:13 through 19:13.
+  # Keep the final scan within the 12:00-20:00 window; UTC+3.
   # Never start an extra scan merely because workflow code changed.
   schedule:
-    - cron: '13 9-13 * * *'
+    - cron: '13 9-16 * * *'
 permissions:
   contents: write
 concurrency:
