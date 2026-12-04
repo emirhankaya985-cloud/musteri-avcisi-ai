@@ -3,7 +3,7 @@ name: Data Schedule Watchdog
 on:
   schedule:
     # Check shortly after the native 12:05 refresh and hourly scan schedules.
-    - cron: '12,25,40 9-13 * * *'
+    - cron: '12,25,40 9-16 * * *'
 
 permissions:
   actions: write
