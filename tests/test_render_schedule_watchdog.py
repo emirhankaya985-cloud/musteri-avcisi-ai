@@ -33,13 +33,13 @@ class RenderScheduleWatchdogTests(unittest.TestCase):
         before = datetime(2026, 12, 4, 9, 9, tzinfo=timezone.utc)
         self.assertEqual(_expected_slots(before), [])
 
-        source_due = datetime(2026, 12, 4, 9, 10, tzinfo=timezone.utc)
+        source_due = datetime(2026, 12, 4, 9, 12, tzinfo=timezone.utc)
         self.assertEqual(_expected_slots(source_due), [
             (SOURCE_WORKFLOW,
              datetime(2026, 12, 4, 9, 5, tzinfo=timezone.utc)),
         ])
 
-        scan_due = datetime(2026, 12, 4, 9, 18, tzinfo=timezone.utc)
+        scan_due = datetime(2026, 12, 4, 9, 25, tzinfo=timezone.utc)
         self.assertEqual(_expected_slots(scan_due), [
             (SOURCE_WORKFLOW,
              datetime(2026, 12, 4, 9, 5, tzinfo=timezone.utc)),
@@ -90,7 +90,7 @@ class RenderScheduleWatchdogTests(unittest.TestCase):
     def test_missing_token_fails_before_network(self):
         called = []
         with self.assertRaisesRegex(RuntimeError, "DISPATCH_TOKEN is required"):
-            run(datetime(2026, 12, 4, 9, 18, tzinfo=timezone.utc),
+            run(datetime(2026, 12, 4, 9, 25, tzinfo=timezone.utc),
                 env={}, opener=lambda *_a, **_k: called.append(True))
         self.assertEqual(called, [])
 
@@ -104,7 +104,7 @@ class RenderScheduleWatchdogTests(unittest.TestCase):
             return Response(status=204)
 
         messages = []
-        run(datetime(2026, 12, 4, 9, 18, tzinfo=timezone.utc),
+        run(datetime(2026, 12, 4, 9, 25, tzinfo=timezone.utc),
             env={"GITHUB_ACTIONS_DISPATCH_TOKEN": "dummy-test-token"},
             opener=opener, output=messages.append)
 
