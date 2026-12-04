@@ -1,6 +1,7 @@
 name: Controlled Eligible Business Outreach
 # Public-source contact research happens first; recipient eligibility and sender
 # reputation are rechecked at the final atomic SMTP claim.
+# CRM queue recovery verified after the 2026-12-04 permission-first fix.
 on:
   workflow_dispatch:
   schedule:
