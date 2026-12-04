@@ -10,6 +10,7 @@ on:
     paths:
       - '.github/ops/one-time-incremental-acceptance-20261116.txt'
       - '.github/ops/one-time-manual-source-refresh-20261204.txt'
+      - '.github/ops/one-time-manual-source-refresh-retry-20261204.txt'
 permissions:
   contents: read
 concurrency:
@@ -88,6 +89,8 @@ jobs:
           AUTO_MAIL_ENABLED: 'false'
           OWNER_APPROVED_MAIL_ENABLED: 'false'
           OWNER_NEW_LEAD_NOTICES: 'false'
+          OWNER_HOURLY_SUMMARY: 'false'
+          MAIL_PREVIEW_IN_TELEGRAM: 'false'
         run: python -m leadhunter.incremental_discovery
       - name: Refresh private company duplicate review after the source pass
         if: steps.due.outputs.due == 'true' && success()
