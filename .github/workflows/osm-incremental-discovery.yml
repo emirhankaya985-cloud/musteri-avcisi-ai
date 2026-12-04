@@ -9,6 +9,7 @@ on:
     branches: [main]
     paths:
       - '.github/ops/one-time-incremental-acceptance-20261116.txt'
+      - '.github/ops/one-time-manual-source-refresh-20261204.txt'
 permissions:
   contents: read
 concurrency:
