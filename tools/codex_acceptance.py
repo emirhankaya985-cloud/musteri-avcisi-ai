@@ -62,7 +62,7 @@ def verify_config() -> None:
     assert "GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}" in digest
     assert "OWNER_APPROVED_MAIL_ENABLED: 'false'" in digest
     assert "contents: write" in digest
-    assert "cron: '5 9 * * *'" in source
+    assert "cron: '5,35 9 * * *'" in source
     assert "cron: '25 9-16 * * *'" in outreach
     assert "MAIL_BATCH_LIMIT: '1'" in outreach
     assert "AUTO_MAIL_DAILY_LIMIT: '6'" in outreach
