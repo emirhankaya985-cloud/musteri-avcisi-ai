@@ -1,0 +1,1 @@
+One-time owner-requested manual production scan for 2026-12-04. Existing workflow safety gates remain enabled; business email, owner-approved email, and routine notices stay disabled. The workflow records the ordinary private scan and tile provenance receipts.
