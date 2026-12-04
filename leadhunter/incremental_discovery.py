@@ -7,7 +7,8 @@ go to a private review queue; no automatic merge, deletion, or marketing.
 import json
 import os
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from .core import bbox_parse
 from .scan_regions import PILOT_BBOXES
@@ -15,7 +16,7 @@ from .snapshot_coverage import (parse_pilot, overlaps, safe_metadata)
 from .review_private import connect_private_database
 
 SOURCE_FIELDS=("name","category","website","phone","email","address")
-MIN_INTERVAL=timedelta(days=1)
+LOCAL_TIME=ZoneInfo("Europe/Istanbul")
 AREAS=tuple(bbox_parse(b) for b in PILOT_BBOXES)
 
 
@@ -30,6 +31,18 @@ def source_latest(db):
         return cur.fetchone()[0]
 
 
+def source_last_verified(db):
+    """Last successful private source observation, not the PBF's older data time."""
+    with db.cursor() as cur:
+        cur.execute(
+            "SELECT greatest("
+            "coalesce((SELECT max(verified_at) FROM owner_osm_tile_snapshot_provenance),"
+            "'epoch'::timestamptz),"
+            "coalesce((SELECT max(verified_at) FROM owner_osm_incremental_runs),"
+            "'epoch'::timestamptz))")
+        return cur.fetchone()[0]
+
+
 def due(db, now=None):
     now=datetime.now(timezone.utc) if now is None else now
     if now.tzinfo is None:
@@ -39,7 +52,16 @@ def due(db, now=None):
         raise RuntimeError("Missing real initial OSM snapshot; cannot refresh blind")
     if most_recent > now:
         raise RuntimeError("Source timestamp is future-dated")
-    return now-most_recent>=MIN_INTERVAL
+    # Geofabrik stamps its Turkey extract around 23:00 UTC. At the next
+    # 12:05 Istanbul run that stamp is only about ten hours old, so a rolling
+    # 24-hour source-age gate silently reduces daily refreshes to every other
+    # day. Limit to one successful observation per Istanbul calendar day.
+    last_verified=source_last_verified(db)
+    if last_verified is None or last_verified.tzinfo is None:
+        raise RuntimeError("Missing trusted source verification time")
+    if last_verified > now:
+        raise RuntimeError("Source verification time is future-dated")
+    return last_verified.astimezone(LOCAL_TIME).date()<now.astimezone(LOCAL_TIME).date()
 
 
 def within_pilot(features):
