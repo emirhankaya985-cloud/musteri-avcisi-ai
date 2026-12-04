@@ -75,9 +75,11 @@ def run(env=None, opener=urlopen, output=print):
         from .contact_email import discover_email
         attempted = 0
         stage = "business_contact_research_and_guarded_send"
-        for lead in list(combined.values())[:30]:
+        for lead in combined.values():
             if attempted >= limit:
                 break
+            if not isinstance(lead.get('marketing_eligibility'), dict):
+                continue
             lead = discover_email(lead)
             from .outreach import valid_recipient
             address=str(lead.get("email") or "").strip().lower()
