@@ -33,13 +33,13 @@ class RenderScheduleWatchdogTests(unittest.TestCase):
         before = datetime(2026, 12, 4, 9, 9, tzinfo=timezone.utc)
         self.assertEqual(_expected_slots(before), [])
 
-        source_due = datetime(2026, 12, 4, 9, 12, tzinfo=timezone.utc)
+        source_due = datetime(2026, 12, 4, 9, 17, tzinfo=timezone.utc)
         self.assertEqual(_expected_slots(source_due), [
             (SOURCE_WORKFLOW,
              datetime(2026, 12, 4, 9, 5, tzinfo=timezone.utc)),
         ])
 
-        scan_due = datetime(2026, 12, 4, 9, 25, tzinfo=timezone.utc)
+        scan_due = datetime(2026, 12, 4, 9, 30, tzinfo=timezone.utc)
         self.assertEqual(_expected_slots(scan_due), [
             (SOURCE_WORKFLOW,
              datetime(2026, 12, 4, 9, 5, tzinfo=timezone.utc)),
