@@ -23,7 +23,10 @@ SOURCE_WORKFLOW = "osm-incremental-discovery.yml"
 SCAN_WORKFLOW = "lead-digest.yml"
 SOURCE_HOUR_UTC = 9  # 12:05 Istanbul
 SCAN_HOURS_UTC = range(9, 14)  # 12:13 through 16:13 Istanbul
-GRACE_MINUTES = 5
+GRACE_MINUTES = 12
+# Recheck at several minutes after each expected slot to absorb GitHub's
+# schedule jitter while leaving ample time before the next hourly slot.
+RETRY_MINUTES = (12, 25, 40)
 TIMEOUT_SECONDS = 15
 
 
@@ -41,11 +44,11 @@ def _expected_slots(now: datetime) -> list[tuple[str, datetime]]:
     source_slot = now.replace(hour=SOURCE_HOUR_UTC, minute=5, second=0,
                               microsecond=0)
     source_check = source_slot + timedelta(minutes=GRACE_MINUTES)
-    if (now.hour in range(SOURCE_HOUR_UTC, 14)
-            and now >= source_check):
+    if (now.hour == SOURCE_HOUR_UTC
+            and now.minute in RETRY_MINUTES):
         slots.append((SOURCE_WORKFLOW, source_slot))
 
-    if now.hour in SCAN_HOURS_UTC:
+    if now.hour in SCAN_HOURS_UTC and now.minute in RETRY_MINUTES:
         scan_slot = now.replace(minute=13, second=0, microsecond=0)
         if now >= scan_slot + timedelta(minutes=GRACE_MINUTES):
             slots.append((SCAN_WORKFLOW, scan_slot))
