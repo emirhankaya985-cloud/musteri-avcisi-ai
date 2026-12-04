@@ -66,11 +66,11 @@ def verify_config() -> None:
     assert "cron: '25 9-16 * * *'" in outreach
     assert "MAIL_BATCH_LIMIT: '1'" in outreach
     assert "AUTO_MAIL_DAILY_LIMIT: '6'" in outreach
-    assert "MAIL_HISTORY_RECONCILED: 'true'" in outreach
+    assert "MAIL_HISTORY_RECONCILED: 'false'" in outreach
     assert "cron: '59 20 * * *'" in daily
     assert "openpyxl==3.1.5" in daily
     assert "python -m leadhunter.daily_status" in daily
-    print("PASS: CI, Istanbul midday discovery, six guarded daily mail slots and private daily workbook configured")
+    print("PASS: CI, Istanbul midday discovery, paused mail slots and private daily workbook configured")
     print("NOTE: cron config is NOT proof that a scheduled run happened")
 
 
