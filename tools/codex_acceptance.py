@@ -51,7 +51,7 @@ def verify_config() -> None:
     outreach = (ROOT / ".github/workflows/execute-outreach.yml").read_text(encoding="utf-8")
     daily = (ROOT / ".github/workflows/owner-daily-status.yml").read_text(encoding="utf-8")
     assert "python tools/codex_acceptance.py" in ci
-    assert "cron: '13 9-16 * * *'" in digest
+    assert "cron: '13,33,43 9-16 * * *'" in digest
     assert "secrets.TELEGRAM_BOT_TOKEN" in digest
     assert "secrets.TELEGRAM_CHAT_ID" in digest
     assert "python -m leadhunter.daily_scan" in digest
