@@ -51,7 +51,7 @@ def verify_config() -> None:
     outreach = (ROOT / ".github/workflows/execute-outreach.yml").read_text(encoding="utf-8")
     daily = (ROOT / ".github/workflows/owner-daily-status.yml").read_text(encoding="utf-8")
     assert "python tools/codex_acceptance.py" in ci
-    assert "cron: '13 9-13 * * *'" in digest
+    assert "cron: '13 9-16 * * *'" in digest
     assert "secrets.TELEGRAM_BOT_TOKEN" in digest
     assert "secrets.TELEGRAM_CHAT_ID" in digest
     assert "python -m leadhunter.daily_scan" in digest
@@ -63,7 +63,7 @@ def verify_config() -> None:
     assert "OWNER_APPROVED_MAIL_ENABLED: 'false'" in digest
     assert "contents: write" in digest
     assert "cron: '5 9 * * *'" in source
-    assert "cron: '25 9-13 * * *'" in outreach
+    assert "cron: '25 9-16 * * *'" in outreach
     assert "MAIL_BATCH_LIMIT: '1'" in outreach
     assert "AUTO_MAIL_DAILY_LIMIT: '6'" in outreach
     assert "MAIL_HISTORY_RECONCILED: 'true'" in outreach
