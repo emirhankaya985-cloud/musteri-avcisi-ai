@@ -31,6 +31,10 @@ def eligible_recipient(lead, recipient, now=None):
         return False
     if info.get("opted_out") is not False:
         return False
+    # A private evidence import may explicitly hold a recipient even when
+    # other verification fields remain present from an earlier check.
+    if info.get("hold") is True:
+        return False
     evidence = info.get("evidence_ref")
     if not isinstance(evidence, str) or not 8 <= len(evidence) <= 256:
         return False
