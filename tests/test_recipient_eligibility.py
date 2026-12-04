@@ -37,6 +37,7 @@ class EligibilityTests(unittest.TestCase):
         for value in (
            {**self.consent,"recipient":"other@example.invalid"},
            {**self.consent,"opted_out":True},
+           {**self.consent,"hold":True},
            {**self.consent,"consent_active":False},
            {**self.consent,"evidence_ref":""},
            {**self.consent,"verified_at":"2025-01-01T00:00:00Z"},
