@@ -4,9 +4,9 @@ name: Controlled Eligible Business Outreach
 on:
   workflow_dispatch:
   schedule:
-    # Send after hourly scans at 12:25 through 16:25 Istanbul time.
-    # Keep the final mail attempt within the user's 12:00-17:00 window.
-    - cron: '25 9-13 * * *'
+    # Send after hourly scans at 12:25 through 19:25 Istanbul time.
+    # Keep the final mail attempt within the user's 12:00-20:00 window.
+    - cron: '25 9-16 * * *'
   push:
     branches: [main]
     paths:
