@@ -70,15 +70,20 @@ class IncrementalDiscoveryTests(unittest.TestCase):
         self.older=datetime(2026,11,15,21,22,28,tzinfo=timezone.utc)
         self.newer=self.older+timedelta(days=1,hours=2)
 
-    def test_freshness_preflight_respects_minimum_source_interval(self):
+    def test_freshness_preflight_uses_istanbul_observation_day(self):
         db=FakeConn(self.older)
+        # Source data is stamped near 23:00 UTC; the following Istanbul noon
+        # must still check once, even though the data is less than 24h old.
+        observed=datetime(2026,12,4,13,53,tzinfo=timezone.utc)
+        now=datetime(2026,12,5,9,5,tzinfo=timezone.utc)
         with patch("leadhunter.incremental_discovery.source_latest",
-                   side_effect=lambda x:x.latest):
-            self.assertFalse(due(db,now=self.older+timedelta(hours=23,minutes=59)))
-            self.assertTrue(due(db,now=self.older+timedelta(days=1)))
-            self.assertTrue(due(db,now=self.newer))
+                   return_value=datetime(2026,12,3,23,tzinfo=timezone.utc)), \
+             patch("leadhunter.incremental_discovery.source_last_verified",
+                   return_value=observed):
+            self.assertTrue(due(db,now=now))
+            self.assertFalse(due(db,now=observed+timedelta(hours=2)))
             with self.assertRaisesRegex(RuntimeError,"future-dated"):
-                due(db,now=self.older-timedelta(minutes=1))
+                due(db,now=datetime(2026,12,3,22,tzinfo=timezone.utc))
 
     def test_only_new_osm_ids_added_and_changed_existing_not_overwritten(self):
         db=FakeConn(self.older)
