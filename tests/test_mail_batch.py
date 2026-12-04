@@ -2,6 +2,7 @@ import io
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from leadhunter.automatic_mail import template_mail, compose_mail, check_config
@@ -79,7 +80,10 @@ class TemplateMailTests(unittest.TestCase):
     def test_catchup_refreshes_previous_business_and_delivers_without_ai(self):
         db=MagicMock();cur=db.cursor.return_value.__enter__.return_value
         cur.fetchall.return_value=[('accepted',1)]
-        store=MagicMock();store.backlog.return_value=[{'id':'node/1','name':'Previous','category':'Kuaför/berber'}]
+        store=MagicMock();store.backlog.return_value=[{'id':'node/1','name':'Previous','category':'Kuaför/berber',
+            'marketing_eligibility':{'recipient':'previous@example.invalid','opted_out':False,
+                'evidence_ref':'fixture/consent/1','verified_at':datetime.now(timezone.utc).isoformat(),
+                'route':'consent','consent_active':True}}]
         store.pending_reports.return_value=[]
         raw=[{'type':'node','id':1,'tags':{'name':'Previous','shop':'hairdresser','email':'previous@example.invalid'}}]
         def opener(req,timeout):
