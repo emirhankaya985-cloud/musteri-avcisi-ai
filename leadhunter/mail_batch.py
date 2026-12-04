@@ -15,7 +15,7 @@ class BacklogStore(AutoMailStore):
             cur.execute("SELECT osm_id,lead_data FROM owner_leads WHERE status IN ('review','email_pending') "
                         "AND COALESCE(lead_data->'_auto_mail'->>'state','draft') IN ('draft','skipped') "
                         "AND COALESCE(lead_data->'_mail'->>'state','draft') NOT IN ('sending','accepted') "
-                        'ORDER BY updated_at LIMIT 201')
+                        "ORDER BY (lead_data ? 'marketing_eligibility') DESC, updated_at LIMIT 201")
             rows=cur.fetchall()
         self.backlog_truncated = len(rows) > 200
         return [{**(json.loads(data) if isinstance(data,str) else data),'id':lid}
@@ -56,7 +56,11 @@ def run(env=None, opener=urlopen, output=print):
             raw=get_osm(bbox,opener)
         except RuntimeError:
             from .osm_direct import get_osm_direct
-            raw=get_osm_direct(bbox,seen_ids={lead['id'] for lead in old},opener=opener)
+            try:
+                raw=get_osm_direct(bbox,seen_ids={lead['id'] for lead in old},opener=opener)
+            except RuntimeError:
+                # Existing CRM contacts remain available when public OSM is down.
+                raw=[]
         fresh={lead['id']:lead for row in raw if (lead:=lead_from_osm(row))}
         combined={lead['id']:{**lead,**fresh.get(lead['id'],{})} for lead in old}
         seen=read_seen(Path(env.get('STATE_FILE','data/seen.json')))
@@ -71,15 +75,17 @@ def run(env=None, opener=urlopen, output=print):
         from .contact_email import discover_email
         attempted = 0
         stage = "business_contact_research_and_guarded_send"
-        for lead in list(combined.values())[:30]:
+        for lead in combined.values():
             if attempted >= limit:
                 break
+            if not isinstance(lead.get('marketing_eligibility'), dict):
+                continue
             lead = discover_email(lead)
             from .outreach import valid_recipient
-            if not valid_recipient(str(lead.get("email") or "").strip().lower()):
+            address=str(lead.get("email") or "").strip().lower()
+            from .recipient_eligibility import eligible_recipient
+            if not valid_recipient(address) or not eligible_recipient(lead,address):
                 continue
-            if attempted >= limit:
-                break
             attempted += 1
             store.reopen_unsent(lead)
             deliver(lead,store,env,opener)
