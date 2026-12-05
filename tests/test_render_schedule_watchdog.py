@@ -29,7 +29,7 @@ class Response:
 
 
 class RenderScheduleWatchdogTests(unittest.TestCase):
-    def test_only_dispatch_slots_inside_user_window_after_grace(self):
+    def test_dispatches_only_missed_scan_slots_after_grace_around_clock(self):
         before = datetime(2026, 12, 4, 9, 9, tzinfo=timezone.utc)
         self.assertEqual(_expected_slots(before), [])
 
@@ -47,9 +47,19 @@ class RenderScheduleWatchdogTests(unittest.TestCase):
              datetime(2026, 12, 4, 9, 13, tzinfo=timezone.utc)),
         ])
 
-        end_of_window = datetime(2026, 12, 4, 14, 0,
-                                 tzinfo=timezone.utc)
-        self.assertEqual(_expected_slots(end_of_window), [])
+        midnight_scan_due = datetime(2026, 12, 4, 0, 25,
+                                     tzinfo=timezone.utc)
+        self.assertEqual(_expected_slots(midnight_scan_due), [
+            (SCAN_WORKFLOW,
+             datetime(2026, 12, 4, 0, 13, tzinfo=timezone.utc)),
+        ])
+
+        last_hour_scan_due = datetime(2026, 12, 4, 23, 40,
+                                      tzinfo=timezone.utc)
+        self.assertEqual(_expected_slots(last_hour_scan_due), [
+            (SCAN_WORKFLOW,
+             datetime(2026, 12, 4, 23, 13, tzinfo=timezone.utc)),
+        ])
 
     def test_run_matching_is_limited_to_main_and_expected_slot(self):
         slot = datetime(2026, 12, 4, 9, 13, tzinfo=timezone.utc)

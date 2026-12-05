@@ -51,7 +51,7 @@ def verify_config() -> None:
     outreach = (ROOT / ".github/workflows/execute-outreach.yml").read_text(encoding="utf-8")
     daily = (ROOT / ".github/workflows/owner-daily-status.yml").read_text(encoding="utf-8")
     assert "python tools/codex_acceptance.py" in ci
-    assert "cron: '13,33,43 9-16 * * *'" in digest
+    assert "cron: '13 * * * *'" in digest
     assert "secrets.TELEGRAM_BOT_TOKEN" in digest
     assert "secrets.TELEGRAM_CHAT_ID" in digest
     assert "python -m leadhunter.daily_scan" in digest
@@ -70,7 +70,7 @@ def verify_config() -> None:
     assert "cron: '59 20 * * *'" in daily
     assert "openpyxl==3.1.5" in daily
     assert "python -m leadhunter.daily_status" in daily
-    print("PASS: CI, Istanbul midday discovery, paused mail slots and private daily workbook configured")
+    print("PASS: CI, 24/7 discovery, business-hour paused mail slots and private daily workbook configured")
     print("NOTE: cron config is NOT proof that a scheduled run happened")
 
 

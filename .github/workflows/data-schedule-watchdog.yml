@@ -2,8 +2,8 @@ name: Data Schedule Watchdog
 
 on:
   schedule:
-    # Check shortly after the native 12:05 refresh and hourly scan schedules.
-    - cron: '12,25,40 9-16 * * *'
+    # One low-cost check after each hourly scan slot; daily source refresh stays at 12:05 Istanbul.
+    - cron: '40 * * * *'
 
 permissions:
   actions: write
