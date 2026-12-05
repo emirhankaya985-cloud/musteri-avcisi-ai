@@ -22,10 +22,10 @@ API_ROOT = f"https://api.github.com/repos/{OWNER}/{REPOSITORY}"
 SOURCE_WORKFLOW = "osm-incremental-discovery.yml"
 SCAN_WORKFLOW = "lead-digest.yml"
 SOURCE_HOUR_UTC = 9  # 12:05 Istanbul
-SCAN_HOURS_UTC = range(9, 17)  # 12:13 through 19:13 Istanbul
+SCAN_HOURS_UTC = range(24)  # hourly, around the clock
 GRACE_MINUTES = 12
-# Recheck at several minutes after each expected slot to absorb GitHub's
-# schedule jitter while leaving ample time before the next hourly slot.
+    # The single hourly watchdog check runs after this grace period and before
+    # the following scan slot.
 RETRY_MINUTES = (12, 25, 40)
 TIMEOUT_SECONDS = 15
 
