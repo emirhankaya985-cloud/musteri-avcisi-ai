@@ -8,12 +8,14 @@ stronger and may initialize an otherwise untracked lead directly as suppressed.
 from __future__ import annotations
 
 import hashlib
+import re
 
 from .lifecycle_store import read_stage, record_transition
 
 
 def record_matched_reply(connection, lead_id: str, *, sender: str,
-                         reply_reference: str, intent: str) -> dict:
+                         reply_reference: str, intent: str,
+                         schema: str = "public") -> dict:
     """Persist DNC for an exact opt-out, or ``replied`` from ``email_sent``.
 
     The caller must already have matched the sender and exact outgoing
@@ -22,13 +24,15 @@ def record_matched_reply(connection, lead_id: str, *, sender: str,
     """
     if intent not in ("opt_out", "positive_review", "needs_review"):
         return {"recorded": False, "reason": "unsupported_intent"}
+    if not isinstance(schema, str) or not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", schema):
+        return {"recorded": False, "reason": "invalid_lifecycle_schema"}
     if (not isinstance(sender, str) or "@" not in sender
             or not isinstance(reply_reference, str)
             or not reply_reference.startswith("reply:")
             or "@" not in reply_reference):
         return {"recorded": False, "reason": "invalid_matched_reply"}
     with connection.cursor() as cur:
-        cur.execute("SELECT to_regclass('owner_lead_lifecycle_state')")
+        cur.execute(f"SELECT to_regclass('{schema}.owner_lead_lifecycle_state')")
         if cur.fetchone()[0] is None:
             return {"recorded": False, "reason": "lifecycle_schema_missing"}
 
@@ -43,11 +47,12 @@ def record_matched_reply(connection, lead_id: str, *, sender: str,
             reason="Exact frozen-thread reply explicitly requested no further contact",
             evidence_refs=evidence,
             actor="gmail_watcher",
+            schema=schema,
         )
         return {"recorded": bool(result["changed"] or result["replayed"]),
                 "stage": "do_not_contact", "reason": "explicit_opt_out"}
 
-    current = read_stage(connection, lead_id)
+    current = read_stage(connection, lead_id, schema=schema)
     if not current or current["stage"] != "email_sent":
         return {"recorded": False, "reason": "no_email_sent_lifecycle_evidence"}
     result = record_transition(
@@ -56,6 +61,7 @@ def record_matched_reply(connection, lead_id: str, *, sender: str,
         reason="Exact frozen outgoing Message-ID matched an incoming reply",
         evidence_refs=evidence,
         actor="gmail_watcher",
+        schema=schema,
     )
     return {"recorded": bool(result["changed"] or result["replayed"]),
             "stage": "replied", "reason": "exact_thread_match"}

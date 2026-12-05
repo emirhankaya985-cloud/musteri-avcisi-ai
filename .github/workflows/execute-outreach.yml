@@ -52,5 +52,8 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           SCAN_BBOX: ${{ vars.SCAN_BBOX }}
         run: |
-          echo 'MAIL_PAUSED: historical SMTP and bounce ledger is not reconciled; no business SMTP will run.'
+          if [ "${MAIL_HISTORY_RECONCILED:-false}" != 'true' ]; then
+            echo 'MAIL_PAUSED: historical SMTP and bounce ledger is not reconciled; no business SMTP will run.'
+            exit 0
+          fi
           python -m leadhunter.mail_batch
