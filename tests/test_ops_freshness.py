@@ -1,7 +1,9 @@
 """Synthetic read-only freshness checks; no Neon customer rows copied."""
 import unittest
 from datetime import datetime, timedelta, timezone
-from leadhunter.ops_freshness import classify, classify_source, run
+from leadhunter.ops_freshness import (
+    SCAN_FRESHNESS_SQL, classify, classify_source, latest_scan_receipt, run,
+)
 
 
 class Cursor:
@@ -9,8 +11,7 @@ class Cursor:
         self.values = iter(timestamps)
     def execute(self, sql):
         assert sql in (
-            "SELECT max(recorded_at) FROM owner_scan_attempts "
-            "WHERE outcome IN ('success','partial','skipped')",
+            SCAN_FRESHNESS_SQL,
             "SELECT max(created_at) FROM owner_mail_watch_runs",
             "SELECT greatest("
             "coalesce((SELECT max(source_data_at) FROM "
@@ -73,6 +74,13 @@ class FreshnessTests(unittest.TestCase):
         self.assertEqual(classify_source(None,self.now),"stale_or_unverified")
         self.assertEqual(classify_source(
             self.now+timedelta(minutes=1),self.now),"stale_or_unverified")
+
+    def test_national_receipt_uses_only_completed_province_items(self):
+        self.assertIn("status='completed'", SCAN_FRESHNESS_SQL)
+        self.assertIn("province_state->'completed_items' <> '{}'::jsonb",
+                      SCAN_FRESHNESS_SQL)
+        self.assertNotIn("status IN ('running','pending')", SCAN_FRESHNESS_SQL)
+        self.assertEqual(latest_scan_receipt(Cursor([self.now])), self.now)
 
 
 if __name__ == "__main__":

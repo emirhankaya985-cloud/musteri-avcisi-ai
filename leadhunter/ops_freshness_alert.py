@@ -8,7 +8,7 @@ import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from .ops_freshness import classify, classify_source
+from .ops_freshness import classify, classify_source, latest_scan_receipt
 from .review_private import connect_private_database
 from .telegram_buttons import api, credentials
 
@@ -55,10 +55,7 @@ def send_once(env=None, connection=None, messenger=api, output=print, now=None):
         return True
     try:
         with db.cursor() as cur:
-            cur.execute(
-                "SELECT max(recorded_at) FROM owner_scan_attempts "
-                "WHERE outcome IN ('success','partial','skipped')")
-            scan = cur.fetchone()[0]
+            scan = latest_scan_receipt(cur)
             cur.execute("SELECT max(created_at) FROM owner_mail_watch_runs")
             gmail = cur.fetchone()[0]
             cur.execute(
