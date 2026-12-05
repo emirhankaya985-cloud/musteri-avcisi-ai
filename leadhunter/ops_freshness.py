@@ -7,6 +7,21 @@ import os
 from datetime import datetime, timezone, timedelta
 from .review_private import connect_private_database
 
+SCAN_FRESHNESS_SQL = (
+    "SELECT greatest("
+    "coalesce((SELECT max(recorded_at) FROM owner_scan_attempts "
+    "WHERE outcome IN ('success','partial','skipped')),'epoch'::timestamptz),"
+    "coalesce((SELECT max(updated_at) FROM owner_province_scan_coverage "
+    "WHERE status='completed' AND province_state->'completed_items' <> '{}'::jsonb),"
+    "'epoch'::timestamptz))"
+)
+
+
+def latest_scan_receipt(cursor):
+    """Use successful district receipts as scan evidence as well as pilot runs."""
+    cursor.execute(SCAN_FRESHNESS_SQL)
+    return cursor.fetchone()[0]
+
 
 def classify(last_scan, last_gmail, now=None, max_age_minutes=180):
     now = now or datetime.now(timezone.utc)
@@ -47,12 +62,9 @@ def run(env=None, connection=None, output=print, *, now=None):
         env["REVIEW_DATABASE_URL"])
     try:
         with conn.cursor() as cur:
-            # After 402/402 coverage, a successful hourly source *skip*
-            # is a valid automation receipt, but never a new customer scan.
-            cur.execute(
-                "SELECT max(recorded_at) FROM owner_scan_attempts "
-                "WHERE outcome IN ('success','partial','skipped')")
-            scan = cur.fetchone()[0]
+            # Pilot run records and successful district receipts both prove
+            # scan activity. Plan initialization alone never counts.
+            scan = latest_scan_receipt(cur)
             cur.execute("SELECT max(created_at) FROM owner_mail_watch_runs")
             gmail = cur.fetchone()[0]
             cur.execute(
