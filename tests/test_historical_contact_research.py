@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 
 from leadhunter.historical_contact_research import (
-    RESEARCHER_VERSION, _eligible, _public_email_draft_lead, run)
+    RESEARCHER_VERSION, _eligible, _persist, _public_email_draft_lead, run)
 
 
 class FakeCursor:
@@ -125,9 +125,25 @@ class HistoricalResearchTests(unittest.TestCase):
         self.assertEqual(data["email"], "info@shop.example")
         self.assertEqual(data["email_source"], "https://shop.example/iletisim")
         self.assertEqual(data["email_research"]["status"], "public_address_found")
+        self.assertEqual(data["email_research"]["source_host"], "shop.example")
+        self.assertEqual(data["email_source_host"], "shop.example")
+        self.assertEqual(data["email_source_type"], "business_website_public_contact")
+        self.assertEqual(data["email_domain"], "shop.example")
+        self.assertEqual(data["email_research"]["retrieved_at"],
+                         "2026-11-26T00:00:00+00:00")
         self.assertIsNone(data["email_check"])
         self.assertNotIn("_auto_mail", data)
         self.assertNotIn("marketing_eligibility", data)
+
+    def test_persist_rejects_source_credentials_and_nonstandard_ports(self):
+        for source in ("https://user:pw@shop.example/contact",
+                       "https://shop.example:8443/contact",
+                       "https://elsewhere.example/contact"):
+            db = FakeDB([make("node/10", website="https://shop.example")])
+            lead = _eligible(("node/10", db.rows["node/10"][0], "review"))
+            self.assertFalse(_persist(db, lead, {
+                "email": "info@shop.example", "email_source": source,
+            }, "2026-11-26T00:00:00+00:00"))
 
     def test_no_unique_address_is_recorded_without_guessing(self):
         db = FakeDB([make("node/2", website="shop.example")])

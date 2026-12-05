@@ -13,6 +13,8 @@ import re
 import signal
 import sys
 from collections import defaultdict
+from contextlib import contextmanager
+from time import monotonic
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -32,6 +34,7 @@ MAX_PBF_BYTES = 2 * 1024 * 1024 * 1024
 MAX_DISTRICT_LEADS = 10_000
 MAX_TOTAL_LEADS = 200_000
 MAX_RELATION_LEADS = 50_000
+DISTRICT_QUERY_BATCH_SIZE = 2_048
 WORKER_LOCK_ID = 985_402_620
 RUN_ID = re.compile(r"[0-9]{6,24}\Z", re.ASCII)
 SHA256 = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)
@@ -40,6 +43,18 @@ ALLOWED_TAGS = frozenset((
     "contact:phone", "phone", "email", "contact:email",
     "addr:street", "addr:housenumber", "addr:district",
 ))
+
+
+@contextmanager
+def _scan_phase(output, name):
+    started = monotonic()
+    output(f"NATIONAL_SCAN_PHASE: name={name}; state=started")
+    try:
+        yield
+    except BaseException:
+        output(f"NATIONAL_SCAN_PHASE: name={name}; state=failed; elapsed_s={monotonic()-started:.1f}")
+        raise
+    output(f"NATIONAL_SCAN_PHASE: name={name}; state=completed; elapsed_s={monotonic()-started:.1f}")
 
 
 def _aware_timestamp(value, label):
@@ -98,12 +113,24 @@ def build_district_index(geometries, district_to_province):
         if polygon.area <= 0:
             raise ValueError(f"District boundary {relation_id} has no area")
         polygons.append(polygon)
+    bounds = (
+        min(polygon.bounds[0] for polygon in polygons),
+        min(polygon.bounds[1] for polygon in polygons),
+        max(polygon.bounds[2] for polygon in polygons),
+        max(polygon.bounds[3] for polygon in polygons),
+    )
     return {
         "relation_ids": relation_ids,
         "provinces": dict(district_to_province),
         "polygons": polygons,
         "tree": STRtree(polygons),
+        "bounds": bounds,
     }
+
+
+def _bounds_intersect(left, right):
+    return (left[0] <= right[2] and left[2] >= right[0]
+            and left[1] <= right[3] and left[3] >= right[1])
 
 
 def unique_district_for_point(point, district_index):
@@ -120,6 +147,21 @@ def unique_district_for_point(point, district_index):
     return hits[0] if hits else None
 
 
+def _query_districts_for_valid_points(points, district_index):
+    """Vectorize exact covers queries; boundary ambiguity still fails closed."""
+    points = list(points)
+    if any(point.is_empty or not point.is_valid for point in points):
+        raise ValueError("OSM object has an invalid point-on-surface")
+    owners = [None] * len(points)
+    matches = district_index["tree"].query(points, predicate="covered_by")
+    for point_offset, district_offset in zip(matches[0], matches[1]):
+        point_number = int(point_offset)
+        if owners[point_number] is not None:
+            raise ValueError("OSM object lies in multiple district polygons; refusing ambiguous attribution")
+        owners[point_number] = district_index["relation_ids"][int(district_offset)]
+    return owners
+
+
 def _object_point(obj, tags, district_index=None):
     """Resolve an OSM node/way to Shapely's exact point-on-surface."""
     Point, LineString, Polygon, _shape, _STRtree = _shapely()
@@ -128,6 +170,9 @@ def _object_point(obj, tags, district_index=None):
         if not location.valid():
             raise ValueError("Eligible OSM node has no source location")
         point = Point(float(location.lon), float(location.lat))
+        if district_index is not None and not _bounds_intersect(
+                point.bounds, district_index["bounds"]):
+            return None
         return point
     if not obj.is_way():
         raise ValueError("Eligible OSM object type has no supported source geometry")
@@ -157,6 +202,9 @@ def _object_point(obj, tags, district_index=None):
         feature = LineString(coordinates)
     if feature.is_empty or not feature.is_valid:
         raise ValueError(f"Eligible OSM way/{int(obj.id)} has invalid source geometry")
+    if district_index is not None and not _bounds_intersect(
+            feature.bounds, district_index["bounds"]):
+        return None
     point = feature.representative_point()
     if point.is_empty or not point.is_valid:
         raise ValueError(f"Eligible OSM way/{int(obj.id)} has no valid point-on-surface")
@@ -173,11 +221,32 @@ def _object_point(obj, tags, district_index=None):
     return point
 
 
-def _area_to_shapely(area):
+def _area_to_shapely(area, district_index=None):
     """Convert a Pyosmium relation area through its official GeoJSON factory."""
     import osmium
     from shapely.geometry import shape
 
+    if district_index is not None:
+        outer_bounds = []
+        for ring in area.outer_rings():
+            coordinates = []
+            for node in ring:
+                location = node.location
+                if not location.valid():
+                    raise ValueError("Eligible OSM relation has an unresolved area node")
+                coordinates.append((float(location.lon), float(location.lat)))
+            if coordinates:
+                outer_bounds.append((
+                    min(point[0] for point in coordinates),
+                    min(point[1] for point in coordinates),
+                    max(point[0] for point in coordinates),
+                    max(point[1] for point in coordinates),
+                ))
+        if not outer_bounds:
+            raise ValueError("Eligible OSM relation has no exterior area ring")
+        if not any(_bounds_intersect(bounds, district_index["bounds"])
+                   for bounds in outer_bounds):
+            return None
     try:
         raw = osmium.geom.GeoJSONFactory().create_multipolygon(area)
         geom = shape(json.loads(raw))
@@ -190,6 +259,25 @@ def _area_to_shapely(area):
 
 def _tag_map(obj):
     return {tag.k: tag.v for tag in obj.tags if tag.k in ALLOWED_TAGS}
+
+
+def _business_candidate_processor(osmium, pbf_path):
+    """Keep location caching in libosmium but yield only named businesses."""
+    from .sector_taxonomy import overpass_tag_selectors
+
+    candidate_types = osmium.osm.NODE | osmium.osm.WAY | osmium.osm.RELATION
+    candidate_tags = tuple(
+        (key, value) for key, value in overpass_tag_selectors()
+        if key in ALLOWED_TAGS
+    )
+    if not candidate_tags:
+        raise RuntimeError("No business candidate tags are configured")
+    return (
+        osmium.FileProcessor(str(pbf_path))
+        .with_locations("sparse_file_array")
+        .with_filter(osmium.filter.KeyFilter("name").enable_for(candidate_types))
+        .with_filter(osmium.filter.TagFilter(*candidate_tags).enable_for(candidate_types))
+    )
 
 
 def collect_district_leads(pbf_path, district_index, *,
@@ -217,15 +305,15 @@ def collect_district_leads(pbf_path, district_index, *,
     overflow_districts = set()
     seen_objects = set()
     relation_leads = {}
+    pending_attribution = []
     unassigned = 0
     total = 0
 
-    def retain(lead, point):
+    def retain(lead, relation_id):
         nonlocal total, unassigned
         if total >= max_total_leads:
             raise ValueError("Eligible OSM lead count exceeds the configured safety bound")
         total += 1
-        relation_id = unique_district_for_point(point, district_index)
         if relation_id is None:
             unassigned += 1
             return
@@ -237,7 +325,24 @@ def collect_district_leads(pbf_path, district_index, *,
             return
         bucket[lead["id"]] = lead
 
-    processor = osmium.FileProcessor(str(pbf_path)).with_locations("sparse_file_array")
+    def flush_attribution():
+        if not pending_attribution:
+            return
+        owners = _query_districts_for_valid_points(
+            [point for _lead, point in pending_attribution], district_index,
+        )
+        for (lead, _point), owner in zip(pending_attribution, owners):
+            retain(lead, owner)
+        pending_attribution.clear()
+
+    def queue_attribution(lead, point):
+        if total + len(pending_attribution) >= max_total_leads:
+            raise ValueError("Eligible OSM lead count exceeds the configured safety bound")
+        pending_attribution.append((lead, point))
+        if len(pending_attribution) >= DISTRICT_QUERY_BATCH_SIZE:
+            flush_attribution()
+
+    processor = _business_candidate_processor(osmium, pbf_path)
     for obj in processor:
         if not (obj.is_node() or obj.is_way() or obj.is_relation()):
             continue
@@ -257,7 +362,11 @@ def collect_district_leads(pbf_path, district_index, *,
                 raise ValueError("Eligible OSM relation count exceeds the configured safety bound")
             relation_leads[int(obj.id)] = lead
             continue
-        retain(lead, _object_point(obj, tags, district_index))
+        point = _object_point(obj, tags, district_index)
+        if point is not None:
+            queue_attribution(lead, point)
+
+    flush_attribution()
 
     if relation_leads:
         relation_filter = osmium.filter.IdFilter(relation_leads).enable_for(osmium.osm.RELATION)
@@ -275,10 +384,13 @@ def collect_district_leads(pbf_path, district_index, *,
             if relation_number in resolved_relations:
                 raise ValueError("PBF contains duplicate multipolygon geometry for a business relation")
             resolved_relations.add(relation_number)
-            retain(lead, _area_to_shapely(obj))
+            point = _area_to_shapely(obj, district_index)
+            if point is not None:
+                queue_attribution(lead, point)
         if resolved_relations != set(relation_leads):
             missing = sorted(set(relation_leads) - resolved_relations)
             raise ValueError(f"Eligible business relations lack exact multipolygon geometry: {missing[:5]}")
+        flush_attribution()
 
     return {
         "leads_by_district": {
@@ -320,6 +432,59 @@ def districts_needing_refresh(province_state, plan, source_sha256):
             if relation_id in required
             and (relation_id not in completed
                  or completed[relation_id].get("source_sha256") != source_sha256)]
+
+
+def partition_province_codes(province_codes, shard_index, shard_count):
+    """Partition province codes deterministically into disjoint complete shards."""
+    codes = sorted(province_codes)
+    if (not codes or len(codes) != len(set(codes))
+            or any(not re.fullmatch(r"[0-9]{2}", str(code), re.ASCII) for code in codes)
+            or not isinstance(shard_count, int) or isinstance(shard_count, bool)
+            or not 1 <= shard_count <= len(codes)
+            or not isinstance(shard_index, int) or isinstance(shard_index, bool)
+            or not 0 <= shard_index < shard_count):
+        raise ValueError("Province shard selection is invalid")
+    return codes[shard_index::shard_count]
+
+
+def select_province_codes(plans, env):
+    """Resolve an explicit province list or deterministic shard, defaulting to all."""
+    codes = sorted(plans)
+    explicit = str(env.get("NATIONAL_SCAN_PROVINCE_CODES", "")).strip()
+    raw_index = env.get("NATIONAL_SCAN_SHARD_INDEX")
+    raw_count = env.get("NATIONAL_SCAN_SHARD_COUNT")
+    if explicit and (raw_index is not None or raw_count is not None):
+        raise ValueError("Use either explicit province codes or shard index/count")
+    if explicit:
+        selected = explicit.split(",")
+        if (any(not re.fullmatch(r"[0-9]{2}", code, re.ASCII) for code in selected)
+                or len(selected) != len(set(selected))
+                or not set(selected) <= set(codes)):
+            raise ValueError("Explicit province codes must be unique known two-digit codes")
+        return sorted(selected)
+    if raw_index is None and raw_count is None:
+        return codes
+    if (raw_index is None or raw_count is None
+            or not re.fullmatch(r"(?:0|[1-9][0-9]*)", str(raw_index), re.ASCII)
+            or not re.fullmatch(r"[1-9][0-9]*", str(raw_count), re.ASCII)):
+        raise ValueError("Both valid shard index and count are required")
+    return partition_province_codes(codes, int(raw_index), int(raw_count))
+
+
+def selected_district_ids(inventory, selected_codes):
+    """Return only exact manifest relation IDs assigned to selected provinces."""
+    selected = set(selected_codes)
+    if not selected or not selected <= set(inventory["provinces"]):
+        raise ValueError("Selected provinces are absent from the pinned inventory")
+    result = set()
+    for code in selected:
+        district_ids = set(inventory["provinces"][code]["district_ids"])
+        if not district_ids or result & district_ids:
+            raise ValueError("Selected province district IDs are empty or overlap")
+        result.update(district_ids)
+    if not result <= set(inventory["district_ids"]):
+        raise ValueError("Selected district IDs are outside the pinned inventory")
+    return result
 
 
 def _reject_older_snapshot(province_states, plans, source_at):
@@ -408,17 +573,21 @@ def run(env=None, *, connection=None, output=print, now=None):
 
     inventory = load_inventory()
     plans = compile_province_plans()
+    selected_codes = select_province_codes(plans, env)
+    selected_ids = selected_district_ids(inventory, selected_codes)
     district_to_province = {}
-    for code, province in inventory["provinces"].items():
+    for code in selected_codes:
+        province = inventory["provinces"][code]
         for relation_id in province["district_ids"]:
             if relation_id in district_to_province:
                 raise ValueError("Pinned district relation is assigned to multiple provinces")
             district_to_province[relation_id] = code
-    if set(district_to_province) != set(inventory["district_ids"]):
-        raise ValueError("Pinned province-to-district relation attribution is incomplete")
-    verified_source = verify_pbf_snapshot(
-        pbf_path, digest, now=run_now, max_pbf_bytes=MAX_PBF_BYTES,
-    )
+    if set(district_to_province) != selected_ids:
+        raise ValueError("Selected province-to-district relation attribution is incomplete")
+    with _scan_phase(output, "snapshot_verification"):
+        verified_source = verify_pbf_snapshot(
+            pbf_path, digest, now=run_now, max_pbf_bytes=MAX_PBF_BYTES,
+        )
     source_at = verified_source["snapshot_timestamp"]
     if _aware_timestamp(source_at, "PBF header timestamp") != expected_timestamp:
         raise ValueError("Provided source timestamp does not match the checksum-verified PBF header")
@@ -466,7 +635,7 @@ def run(env=None, *, connection=None, output=print, now=None):
             province_states = _validate_registry(registry, plans, inventory)
         refresh_by_province = {
             code: districts_needing_refresh(province_states[code], plans[code], digest)
-            for code in plans
+            for code in selected_codes
         }
         target_count = sum(len(items) for items in refresh_by_province.values())
         if target_count == 0:
@@ -476,9 +645,11 @@ def run(env=None, *, connection=None, output=print, now=None):
                 if receipt.get("source_sha256") == digest
             )
             output("NATIONAL_DISTRICT_SCAN: skipped=same_snapshot; "
+                   f"selected_provinces={len(selected_codes)}; "
                    f"source_sha256={digest}; districts_current={receipts}; "
                    "business_mail_sent=0; notifications_sent=0")
-            return {"district_receipts": receipts, "candidate_count": 0,
+            return {"district_receipts": receipts, "selected_provinces": selected_codes,
+                    "candidate_count": 0,
                     "unassigned_count": 0, "new_leads": 0,
                     "changed_existing": 0, "districts_over_limit": 0,
                     "skipped_same_snapshot": True}
@@ -493,14 +664,22 @@ def run(env=None, *, connection=None, output=print, now=None):
             _close_connection(connection)
         connection = None
 
-        extraction = extract_district_geometries(
-            pbf_path, inventory["district_ids"], digest,
-            now=run_now, max_pbf_bytes=MAX_PBF_BYTES,
-        )
+        with _scan_phase(output, "district_geometry_extraction"):
+            extraction = extract_district_geometries(
+                pbf_path, selected_ids, digest,
+                now=run_now, max_pbf_bytes=MAX_PBF_BYTES,
+            )
         if extraction["source"]["snapshot_timestamp"] != source_at:
             raise ValueError("Verified PBF source changed before district geometry extraction")
-        district_index = build_district_index(extraction["geometries"], district_to_province)
-        attribution = collect_district_leads(pbf_path, district_index)
+        with _scan_phase(output, "district_spatial_index"):
+            district_index = build_district_index(extraction["geometries"], district_to_province)
+        with _scan_phase(output, "business_candidate_attribution"):
+            attribution = collect_district_leads(pbf_path, district_index)
+        output("NATIONAL_SCAN_ATTRIBUTION: "
+               f"candidates={attribution['candidate_count']}; "
+               f"unassigned={attribution['unassigned_count']}; "
+               f"districts_with_leads={len(attribution['leads_by_district'])}; "
+               f"districts_over_limit={len(attribution['overflow_districts'])}")
 
         connection = open_connection()
         _acquire_worker_lock(connection)
@@ -511,7 +690,7 @@ def run(env=None, *, connection=None, output=print, now=None):
         _reject_older_snapshot(province_states, plans, source_at)
         refresh_by_province = {
             code: districts_needing_refresh(province_states[code], plans[code], digest)
-            for code in plans
+            for code in selected_codes
         }
         target_count = sum(len(items) for items in refresh_by_province.values())
         if target_count == 0:
@@ -523,12 +702,13 @@ def run(env=None, *, connection=None, output=print, now=None):
             output("NATIONAL_DISTRICT_SCAN: skipped=claimed_by_other_worker; "
                    f"source_sha256={digest}; districts_current={receipts}; "
                    "business_mail_sent=0; notifications_sent=0")
-            return {"district_receipts": receipts, "candidate_count": 0,
+            return {"district_receipts": receipts, "selected_provinces": selected_codes,
+                    "candidate_count": 0,
                     "unassigned_count": 0, "new_leads": 0,
                     "changed_existing": 0, "districts_over_limit": 0,
                     "skipped_same_snapshot": True}
 
-        for code in sorted(plans):
+        for code in selected_codes:
             remaining = refresh_by_province[code]
             if not remaining:
                 continue
@@ -598,6 +778,7 @@ def run(env=None, *, connection=None, output=print, now=None):
         output(
             "NATIONAL_DISTRICT_SCAN: "
             f"source_sha256={digest}; source_timestamp={source_at}; "
+            f"selected_provinces={len(selected_codes)}; "
             f"district_receipts={completed_total}; candidates={attribution['candidate_count']}; "
             f"unassigned={attribution['unassigned_count']}; new_crm={new_leads}; "
             f"changed_existing_queued={changed_existing}; "
@@ -605,6 +786,7 @@ def run(env=None, *, connection=None, output=print, now=None):
         )
         return {
             "district_receipts": completed_total,
+            "selected_provinces": selected_codes,
             "candidate_count": attribution["candidate_count"],
             "unassigned_count": attribution["unassigned_count"],
             "new_leads": new_leads,

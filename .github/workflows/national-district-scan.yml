@@ -1,13 +1,18 @@
 name: Manual National OSM District Scan (No Outreach)
 on:
   workflow_dispatch:
+    inputs:
+      shard_index:
+        description: Nine-way province shard (0–8). Scheduled runs select a stable daily shard.
+        type: choice
+        options: ['0', '1', '2', '3', '4', '5', '6', '7', '8']
+        default: '0'
   push:
     branches: [main]
     paths: ['.github/ops/one-time-national-district-scan-20261128.txt']
   schedule:
-    # Weekly full-source refresh; the private district ledger resumes only
-    # items without a verified receipt.
-    - cron: '0 1 * * 0'
+    # One resumable province shard per day; nine shards cover all 81 provinces.
+    - cron: '0 1 * * *'
 permissions:
   contents: read
 concurrency:
@@ -56,6 +61,21 @@ jobs:
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
           echo "timestamp=$timestamp" >> "$GITHUB_OUTPUT"
           echo 'NATIONAL_PBF_SOURCE: Geofabrik MD5 verified; SHA-256 recorded; timestamp read from PBF header'
+      - name: Select explicit or deterministic daily province shard
+        id: shard
+        env:
+          REQUESTED_SHARD_INDEX: ${{ inputs.shard_index }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${REQUESTED_SHARD_INDEX:-}" ]]; then
+            [[ "$REQUESTED_SHARD_INDEX" =~ ^[0-8]$ ]]
+            index="$REQUESTED_SHARD_INDEX"
+          else
+            day_of_year="$(date -u +%j)"
+            index="$((10#$day_of_year % 9))"
+          fi
+          echo "index=$index" >> "$GITHUB_OUTPUT"
+          echo "NATIONAL_SCAN_SHARD: index=$index; count=9"
       - name: Attribute exact district geometries and commit resumable receipts
         env:
           REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
@@ -63,6 +83,8 @@ jobs:
           OSM_PBF_SOURCE_URL: https://download.geofabrik.de/europe/turkey-latest.osm.pbf
           OSM_SNAPSHOT_SHA256: ${{ steps.source.outputs.sha256 }}
           OSM_SNAPSHOT_TIMESTAMP: ${{ steps.source.outputs.timestamp }}
+          NATIONAL_SCAN_SHARD_INDEX: ${{ steps.shard.outputs.index }}
+          NATIONAL_SCAN_SHARD_COUNT: '9'
           AUTO_MAIL_ENABLED: 'false'
           OWNER_APPROVED_MAIL_ENABLED: 'false'
           OWNER_NEW_LEAD_NOTICES: 'false'

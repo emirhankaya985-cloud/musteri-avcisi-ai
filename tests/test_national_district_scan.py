@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from leadhunter import national_district_scan as scan
+from leadhunter.district_work_plan import compile_province_plans, load_inventory
 
 try:
     import osmium
@@ -45,6 +46,15 @@ class DistrictAttributionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "multiple district"):
             scan.unique_district_for_point(Point(0.5, 0.5), self.index)
 
+    def test_batched_exact_attribution_matches_scalar_covers(self):
+        from shapely.geometry import Point
+        points = [Point(0.2, 0.5), Point(0.8, 0.5), Point(2.0, 0.5)]
+        batched = scan._query_districts_for_valid_points(points, self.index)
+        scalar = [scan.unique_district_for_point(point, self.index) for point in points]
+        self.assertEqual(batched, scalar)
+        with self.assertRaisesRegex(ValueError, "multiple district"):
+            scan._query_districts_for_valid_points([Point(0.5, 0.5)], self.index)
+
     def test_geometry_and_province_relation_sets_must_match(self):
         with self.assertRaisesRegex(ValueError, "sets must match"):
             scan.build_district_index(self.geometries, {"relation/101": "01"})
@@ -74,6 +84,65 @@ class DistrictAttributionTests(unittest.TestCase):
         # the store records a success for the new source digest.
         self.assertEqual(province["completed_items"]["relation/101"]["source_sha256"],
                          "a" * 64)
+
+
+class ProvinceShardTests(unittest.TestCase):
+    def test_nine_shards_partition_all_973_districts_exactly_once(self):
+        inventory = load_inventory()
+        plans = compile_province_plans()
+        self.assertEqual(len(inventory["district_ids"]), 973)
+        province_shards = [
+            scan.select_province_codes(plans, {
+                "NATIONAL_SCAN_SHARD_INDEX": str(i),
+                "NATIONAL_SCAN_SHARD_COUNT": "9",
+            })
+            for i in range(9)
+        ]
+        self.assertEqual(set().union(*(set(shard) for shard in province_shards)),
+                         set(plans))
+        self.assertEqual(sum(map(len, province_shards)), len(plans))
+        self.assertTrue(all(not (set(left) & set(right))
+                            for i, left in enumerate(province_shards)
+                            for right in province_shards[i + 1:]))
+
+        district_shards = [
+            scan.selected_district_ids(inventory, shard)
+            for shard in province_shards
+        ]
+        self.assertEqual(set().union(*district_shards), set(inventory["district_ids"]))
+        self.assertEqual(sum(map(len, district_shards)), 973)
+        self.assertTrue(all(not (left & right)
+                            for i, left in enumerate(district_shards)
+                            for right in district_shards[i + 1:]))
+
+    def test_explicit_province_list_restricts_geometry_work_before_attribution(self):
+        inventory = load_inventory()
+        plans = compile_province_plans()
+        selected = scan.select_province_codes(
+            plans, {"NATIONAL_SCAN_PROVINCE_CODES": "01,34"})
+        selected_ids = scan.selected_district_ids(inventory, selected)
+        self.assertEqual(selected, ["01", "34"])
+        self.assertTrue(selected_ids)
+        self.assertTrue(selected_ids < set(inventory["district_ids"]))
+        expected = set(inventory["provinces"]["01"]["district_ids"])
+        expected.update(inventory["provinces"]["34"]["district_ids"])
+        self.assertEqual(selected_ids, expected)
+
+    def test_invalid_and_ambiguous_shard_selectors_fail_closed(self):
+        plans = {"01": {}, "02": {}, "03": {}}
+        with self.assertRaisesRegex(ValueError, "Both valid shard"):
+            scan.select_province_codes(plans, {"NATIONAL_SCAN_SHARD_INDEX": "0"})
+        with self.assertRaisesRegex(ValueError, "Use either"):
+            scan.select_province_codes(plans, {
+                "NATIONAL_SCAN_PROVINCE_CODES": "01",
+                "NATIONAL_SCAN_SHARD_INDEX": "0",
+                "NATIONAL_SCAN_SHARD_COUNT": "2",
+            })
+        with self.assertRaisesRegex(ValueError, "unique known"):
+            scan.select_province_codes(plans, {
+                "NATIONAL_SCAN_PROVINCE_CODES": "01,01"})
+        with self.assertRaisesRegex(ValueError, "invalid"):
+            scan.partition_province_codes(plans, 2, 2)
 
     def test_delayed_older_snapshot_cannot_replace_newer_receipt(self):
         province_states = {"34": {"completed_items": {
@@ -131,6 +200,19 @@ class DistrictPbfAttributionTests(unittest.TestCase):
         self.assertEqual(result["candidate_count"], 3)
         self.assertEqual(result["overflow_districts"], frozenset())
         self.assertEqual(result["unassigned_count"], 0)
+
+    def test_selected_district_bounds_skip_nonselected_objects_before_exact_lookup(self):
+        selected_index = scan.build_district_index(
+            {"relation/102": {
+                "type": "Polygon", "coordinates": [[[0.5, 0], [1, 0], [1, 1],
+                                                          [0.5, 1], [0.5, 0]]] }},
+            {"relation/102": "34"},
+        )
+        with patch.object(scan, "unique_district_for_point") as exact_lookup:
+            result = scan.collect_district_leads(self.pbf, selected_index)
+        self.assertEqual(result["candidate_count"], 0)
+        self.assertEqual(result["leads_by_district"], {})
+        exact_lookup.assert_not_called()
 
     def test_district_over_limit_is_flagged_without_truncation_as_success(self):
         result = scan.collect_district_leads(
