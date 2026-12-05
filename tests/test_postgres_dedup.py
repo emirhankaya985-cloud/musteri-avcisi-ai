@@ -455,6 +455,11 @@ class PostgresDedupTests(unittest.TestCase):
         recipient = "synthetic-optout@example.invalid"
         self.db.execute(
             "UPDATE owner_leads SET lead_data=jsonb_set(lead_data,"
+            "'{_auto_mail,recipient}',%s::jsonb,true) WHERE osm_id='node/193'",
+            (json.dumps(recipient),),
+        )
+        self.db.execute(
+            "UPDATE owner_leads SET lead_data=jsonb_set(lead_data,"
             "'{_auto_mail,id}',%s::jsonb,true) WHERE osm_id='node/193'",
             (json.dumps(frozen_id),),
         )
