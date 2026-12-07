@@ -8,7 +8,21 @@ from datetime import datetime, timedelta, timezone
 from .mail_tracking import normalized_email
 
 
-def eligible_recipient(lead, recipient, now=None):
+def fresh_consent_since(env):
+    """An explicit UTC cutoff for a consent-only recovery campaign."""
+    raw = env.get("MAIL_FRESH_CONSENT_SINCE")
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        timestamp = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if timestamp.tzinfo is None or timestamp.utcoffset() != timedelta(0):
+            return None
+        return timestamp
+    except (ValueError, OverflowError):
+        return None
+
+
+def eligible_recipient(lead, recipient, now=None, env=None):
     info = lead.get("marketing_eligibility") if isinstance(lead, dict) else None
     if not isinstance(info, dict):
         return False
@@ -52,6 +66,19 @@ def eligible_recipient(lead, recipient, now=None):
     if age < timedelta(0):
         return False
     route = info.get("route")
+    if env is not None and env.get("MAIL_FRESH_CONSENT_SINCE"):
+        cutoff = fresh_consent_since(env)
+        if cutoff is None or route != "consent":
+            return False
+        granted = info.get("consent_granted_at")
+        if not isinstance(granted, str):
+            return False
+        try:
+            grant = datetime.fromisoformat(granted.replace("Z", "+00:00"))
+        except (ValueError, OverflowError):
+            return False
+        if grant.tzinfo is None or not cutoff <= grant <= timestamp <= now:
+            return False
     if route == "consent":
         return info.get("consent_active") is True and age <= timedelta(days=30)
     if route == "iys_verified_business":
