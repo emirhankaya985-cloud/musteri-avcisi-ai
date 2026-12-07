@@ -84,7 +84,7 @@ def run(env=None, opener=urlopen, output=print):
             from .outreach import valid_recipient
             address=str(lead.get("email") or "").strip().lower()
             from .recipient_eligibility import eligible_recipient
-            if not valid_recipient(address) or not eligible_recipient(lead,address):
+            if not valid_recipient(address) or not eligible_recipient(lead,address,env=env):
                 continue
             attempted += 1
             store.reopen_unsent(lead)

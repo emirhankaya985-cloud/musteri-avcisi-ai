@@ -71,7 +71,7 @@ class DailyScannerTests(unittest.TestCase):
         self.assertIn("GMAIL_SENDER_ADDRESS: ${{ secrets.GMAIL_SENDER_ADDRESS }}",source)
         self.assertIn("GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}",source)
         self.assertIn("OWNER_APPROVED_MAIL_ENABLED: 'false'",source)
-        self.assertIn("eligible_recipient(data, recipient)",mail)
+        self.assertIn("eligible_recipient(data, recipient, env=env)",mail)
         self.assertIn("DIGEST_DAILY_GUARD: 'false'",source)
         self.assertIn("concurrency:",source)
 

@@ -104,7 +104,7 @@ def dry_run(conn=None, env=None):
             feedback = auto.get("delivery_feedback") or {}
             failed += int(feedback.get("state") == "failed")
             delayed += int(feedback.get("state") == "delayed")
-            verified = valid_recipient(address) and eligible_recipient(data,address)
+            verified = valid_recipient(address) and eligible_recipient(data,address,env=env)
             eligible += int(verified)
             if (verified and not history and status == "review" and
                     auto.get("email_check", data.get("email_check")) == "mx_present"):

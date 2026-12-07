@@ -51,13 +51,18 @@ def draft_mail(lead, env, opener=urlopen):
 
 def mail_history_blocked(env):
     """A production cutover must not silently discard suppression history."""
-    return (env.get('GITHUB_ACTIONS') == 'true'
-            and env.get('MAIL_HISTORY_RECONCILED') != 'true')
+    from .recipient_eligibility import fresh_consent_since
+    if env.get('GITHUB_ACTIONS') != 'true' or env.get('MAIL_HISTORY_RECONCILED') == 'true':
+        return False
+    # Explicit consent-only recovery, not a claim that old history is reconciled.
+    return not (env.get('AUTO_MAIL_ENABLED') == 'true' and fresh_consent_since(env) is not None)
 
 
 def send_mail(draft, env, smtp_factory=None):
     if mail_history_blocked(env):
         raise RuntimeError('Business mail paused: prior history not reconciled')
+    if env.get('MAIL_FRESH_CONSENT_SINCE') and draft.get('fresh_consent_verified') is not True:
+        raise RuntimeError('Fresh consent must be verified at the atomic claim')
     if env.get('OWNER_APPROVED_MAIL_ENABLED') != 'true':
         raise RuntimeError('Owner-approved mail disabled')
     if not valid_recipient(draft.get('recipient')):
@@ -157,7 +162,7 @@ class MailStore:
                 sender = normalized_email(env.get('GMAIL_SENDER_ADDRESS'))
                 if sender and recipient == sender:
                     return 'not_eligible'
-                if not eligible_recipient(data, recipient):
+                if not eligible_recipient(data, recipient, env=env):
                     return 'not_eligible'
                 cur.execute(
                     "SELECT count(*) FILTER (WHERE "

@@ -57,6 +57,30 @@ class AutomaticMailTests(unittest.TestCase):
         store.prepare.assert_not_called()
         self.assertFalse(mail_history_blocked({**env, 'MAIL_HISTORY_RECONCILED': 'true'}))
 
+    def test_fresh_consent_recovery_keeps_unverified_and_old_consent_blocked(self):
+        from datetime import datetime, timezone
+        from leadhunter.recipient_eligibility import eligible_recipient
+        from leadhunter.outreach import mail_history_blocked, send_mail
+        env = {**self.env, 'GITHUB_ACTIONS':'true','AUTO_MAIL_ENABLED':'true',
+               'MAIL_HISTORY_RECONCILED':'false','MAIL_FRESH_CONSENT_SINCE':'2026-12-07T03:58:00Z'}
+        self.assertFalse(mail_history_blocked(env))
+        self.assertTrue(mail_history_blocked({**env,'AUTO_MAIL_ENABLED':'false'}))
+        self.assertTrue(mail_history_blocked({**env,'MAIL_FRESH_CONSENT_SINCE':'bad'}))
+        with self.assertRaisesRegex(RuntimeError, 'Fresh consent'):
+            send_mail({}, env)
+        address = 'customer@example.com'
+        info = {'recipient':address,'opted_out':False,'evidence_ref':'private-fixture',
+                'route':'consent','consent_active':True,'verified_at':'2026-12-08T10:00:00Z'}
+        now = datetime(2026,12,8,12,tzinfo=timezone.utc)
+        self.assertFalse(eligible_recipient({'marketing_eligibility':info},address,now,env))
+        for granted, expected in [('2026-12-06T10:00:00Z',False),
+                                  ('2026-12-08T09:00:00Z',True),
+                                  ('2026-12-08T11:00:00Z',False)]:
+            item = {**info,'consent_granted_at':granted}
+            self.assertEqual(eligible_recipient({'marketing_eligibility':item},address,now,env),expected)
+        item = {**info,'consent_granted_at':'2026-12-08T09:00:00Z','opted_out':True}
+        self.assertFalse(eligible_recipient({'marketing_eligibility':item},address,now,env))
+
     def test_configuration_must_be_complete_before_network_and_quota_has_no_five_ceiling(self):
         check_config(self.env)
         check_config({**self.env,'AUTO_MAIL_DAILY_LIMIT':'0'})
