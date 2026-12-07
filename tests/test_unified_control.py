@@ -73,9 +73,9 @@ class ControlSafetyTests(unittest.TestCase):
         self.assertIn("MAIL_BATCH_LIMIT: '1'",outreach)
         self.assertIn("AUTO_MAIL_DAILY_LIMIT: '6'",outreach)
         self.assertIn("MAIL_HISTORY_RECONCILED: 'false'",outreach)
-        self.assertIn("MAIL_PAUSED: historical SMTP and bounce ledger",outreach)
-        self.assertIn('if [ "${MAIL_HISTORY_RECONCILED:-false}" != \'true\' ]; then',outreach)
-        self.assertLess(outreach.index("MAIL_PAUSED: historical SMTP"),
+        self.assertIn("MAIL_FRESH_CONSENT_SINCE: '2026-12-07T03:58:00Z'",outreach)
+        self.assertIn("MAIL_RECOVERY: new explicit consent only",outreach)
+        self.assertLess(outreach.index("MAIL_RECOVERY: new explicit consent only"),
                         outreach.index("python -m leadhunter.mail_batch"))
         self.assertIn("recipient_audit --dry-run",outreach)
         self.assertIn("GMAIL_SENDER_ADDRESS: ${{ secrets.GMAIL_SENDER_ADDRESS }}",outreach)
