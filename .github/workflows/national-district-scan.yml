@@ -22,7 +22,7 @@ concurrency:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 220
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -42,14 +42,14 @@ jobs:
         run: python -m leadhunter.national_district_scan --preflight
       - name: Download and verify the free Geofabrik Turkey PBF
         id: source
-        timeout-minutes: 25
+        timeout-minutes: 65
         run: |
           set -euo pipefail
           mkdir -p /tmp/national-osm-district
           cd /tmp/national-osm-district
           url='https://download.geofabrik.de/europe/turkey-latest.osm.pbf'
           curl --fail --location --silent --show-error --retry 1 \
-            --connect-timeout 30 --max-time 1200 "$url" -o turkey-latest.osm.pbf
+            --connect-timeout 30 --max-time 1800 "$url" -o turkey-latest.osm.pbf
           curl --fail --location --silent --show-error --retry 1 \
             --connect-timeout 30 --max-time 45 "$url.md5" -o turkey-latest.osm.pbf.md5
           md5sum --check turkey-latest.osm.pbf.md5
