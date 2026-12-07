@@ -258,7 +258,7 @@ class AutoMailStore:
                 # Business/IYS status, consent evidence and freshness are private.
                 if env.get('AUTO_MAIL_ENABLED') == 'true':
                     from .recipient_eligibility import eligible_recipient
-                    if not eligible_recipient(data, recipient):
+                    if not eligible_recipient(data, recipient, env=env):
                         return None
                 cur.execute("SELECT osm_id FROM owner_leads WHERE osm_id<>%s AND ("
                             "(lower(btrim(lead_data->'_auto_mail'->>'recipient'))=%s AND "
@@ -316,6 +316,8 @@ class AutoMailStore:
                     if cap is not None and int(used or 0) >= cap:
                         return None
                     record['state'] = 'sending'
+                    if env.get('AUTO_MAIL_ENABLED') == 'true' and env.get('MAIL_FRESH_CONSENT_SINCE'):
+                        record['fresh_consent_verified'] = True
                     record['claimed_day'] = local_day
                 cur.execute("UPDATE owner_leads SET lead_data=jsonb_set(lead_data,'{_auto_mail}',%s::jsonb),"
                             'updated_at=now() WHERE osm_id=%s',(json.dumps(record),lead_id))
