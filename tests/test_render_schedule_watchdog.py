@@ -6,6 +6,8 @@ from tools.render_schedule_watchdog import (
     API_ROOT,
     SCAN_WORKFLOW,
     SOURCE_WORKFLOW,
+    GMAIL_WORKFLOW,
+    NATIONAL_WORKFLOW,
     _expected_slots,
     _matching_runs,
     fallback_needed,
@@ -59,7 +61,27 @@ class RenderScheduleWatchdogTests(unittest.TestCase):
         self.assertEqual(_expected_slots(last_hour_scan_due), [
             (SCAN_WORKFLOW,
              datetime(2026, 12, 4, 23, 13, tzinfo=timezone.utc)),
+            (GMAIL_WORKFLOW,
+             datetime(2026, 12, 4, 23, 7, tzinfo=timezone.utc)),
         ])
+
+    def test_daily_national_and_hourly_gmail_recovery_slots(self):
+        now = datetime(2026, 12, 4, 1, 40, tzinfo=timezone.utc)
+        self.assertEqual(_expected_slots(now), [
+            (SCAN_WORKFLOW, now.replace(minute=13)),
+            (GMAIL_WORKFLOW, now.replace(minute=7)),
+            (NATIONAL_WORKFLOW, now.replace(minute=0)),
+        ])
+        calls = []
+        def opener(request, timeout):
+            if request.method == "GET":
+                return Response(b'{"workflow_runs": []}')
+            calls.append((request.full_url, json.loads(request.data)))
+            return Response(status=204)
+        run(now, env={"GITHUB_ACTIONS_DISPATCH_TOKEN": "test"}, opener=opener)
+        self.assertIn((f"{API_ROOT}/actions/workflows/{NATIONAL_WORKFLOW}/dispatches",
+                       {"ref": "main", "inputs": {"shard_index": "auto"}}), calls)
+        self.assertTrue(any(GMAIL_WORKFLOW in url for url, _ in calls))
 
     def test_run_matching_is_limited_to_main_and_expected_slot(self):
         slot = datetime(2026, 12, 4, 9, 13, tzinfo=timezone.utc)
