@@ -1,2 +1,2 @@
-Single owner-authorized second retry trigger for the national district OSM scan workflow.
-2026-12-07: retry bounded national shard after Geofabrik download timeout; no outreach.
+Owner-authorized bounded national district scan acceptance.
+2026-12-08: verify merged geometry isolation and resume daily shard; no outreach.
