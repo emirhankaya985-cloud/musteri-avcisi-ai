@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths: ['.github/workflows/gmail-delivery-watch.yml', 'leadhunter/mail_watch.py', 'leadhunter/daily_status.py', 'leadhunter/mail_outcome.py', 'leadhunter/mail_recovery.py']
   schedule:
+    # Hourly IMAP read; the :40 UTC data watchdog recovers a missing run once.
     - cron: '7 * * * *'
 permissions:
   contents: read
