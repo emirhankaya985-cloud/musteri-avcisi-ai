@@ -1,0 +1,87 @@
+name: One-time owner alternate Gmail SMTP test
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-alternate-smtp-test-20261208.yml']
+permissions:
+  contents: read
+concurrency:
+  group: owner-alternate-smtp-test-20261208
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Run one authorized alternate owner SMTP test 20261208'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'psycopg[binary]==3.2.12'
+      - name: One message to verified alternate owner address
+        env:
+          REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
+          GMAIL_SENDER_ADDRESS: ${{ secrets.GMAIL_SENDER_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import os
+          import smtplib
+          import ssl
+          from email.message import EmailMessage
+          from leadhunter.gmail_selftest import sender_credentials, MAIL_RE
+          from leadhunter.review_private import connect_private_database
+
+          def canonical(address):
+              return address.split('@')[0].split('+')[0].replace('.', '')
+
+          def run():
+              sender, password = sender_credentials(os.environ)
+              conn = connect_private_database(os.environ["REVIEW_DATABASE_URL"])
+              try:
+                  with conn.cursor() as cur:
+                      cur.execute("SELECT recipient FROM owner_external_smtp_test_20261208 WHERE test_key='owner-only-20261208' AND claimed_at IS NULL")
+                      row = cur.fetchone()
+                  conn.commit()
+                  if not row or not row[0] or not MAIL_RE.fullmatch(row[0]):
+                      print("OWNER_ALTERNATE_SMTP: no authorized unused recipient; sent=0")
+                      return
+                  recipient = row[0]
+                  if canonical(sender) == canonical(recipient):
+                      with conn.cursor() as cur:
+                          cur.execute("UPDATE owner_external_smtp_test_20261208 SET recipient=NULL,claimed_at=now(),result='same_account' WHERE test_key='owner-only-20261208' AND claimed_at IS NULL")
+                      conn.commit()
+                      print("OWNER_ALTERNATE_SMTP: same Gmail account; distinct-recipient test not possible; sent=0")
+                      return
+                  message = EmailMessage()
+                  message["From"] = sender
+                  message["To"] = recipient
+                  message["Subject"] = "Müşteri Avcısı AI — Farklı Gmail adresi SMTP testi 20261208"
+                  message.set_content("Bu, GitHub Actions üzerinden sana ait farklı Gmail adresine gönderilen tek seferlik SMTP testidir.")
+                  with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context(), timeout=30) as smtp:
+                      smtp.login(sender, password)
+                      with conn.cursor() as cur:
+                          cur.execute("UPDATE owner_external_smtp_test_20261208 SET claimed_at=now(),recipient=NULL,result='claimed' WHERE test_key='owner-only-20261208' AND claimed_at IS NULL AND recipient=%s RETURNING test_key", (recipient,))
+                          claimed = cur.fetchone()
+                      conn.commit()
+                      if not claimed:
+                          print("OWNER_ALTERNATE_SMTP: already claimed; sent=0")
+                          return
+                      if smtp.send_message(message, from_addr=sender, to_addrs=[recipient]):
+                          raise RuntimeError("SMTP refusal")
+                      with conn.cursor() as cur:
+                          cur.execute("UPDATE owner_external_smtp_test_20261208 SET accepted_at=now(),result='accepted' WHERE test_key='owner-only-20261208'")
+                      conn.commit()
+                  print("OWNER_ALTERNATE_SMTP: distinct recipient=1; SMTP accepted=1; inbox unverified")
+              finally:
+                  conn.close()
+
+          try:
+              run()
+          except Exception as exc:
+              print("OWNER_ALTERNATE_SMTP_ERROR: " + type(exc).__name__)
+              raise SystemExit(1) from None
+          PY
