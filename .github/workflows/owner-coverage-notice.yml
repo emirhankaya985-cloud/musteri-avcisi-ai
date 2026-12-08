@@ -1,0 +1,37 @@
+name: Owner 81 Province Completion Notice
+on:
+  workflow_run:
+    workflows: ["Manual National OSM District Scan (No Outreach)"]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '52 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-coverage-notice.yml']
+permissions:
+  contents: read
+concurrency:
+  group: owner-coverage-completion-notice
+  cancel-in-progress: false
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install private Postgres driver
+        run: python -m pip install 'psycopg[binary]==3.2.12'
+      - name: Verify all 81 provinces and notify owner only once
+        env:
+          REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
+          GMAIL_SENDER_ADDRESS: ${{ secrets.GMAIL_SENDER_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          OWNER_COVERAGE_NOTICE_APPROVED: OWNER_81_PROVINCES_NOTICE_ONCE
+        run: python -m leadhunter.owner_coverage_notice
