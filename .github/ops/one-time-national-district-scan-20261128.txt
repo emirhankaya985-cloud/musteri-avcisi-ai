@@ -1,2 +1,2 @@
-Owner-authorized bounded national district scan acceptance.
-2026-12-08: verify merged geometry isolation and resume daily shard; no outreach.
+Owner-authorized national coverage catch-up.
+2026-12-08: resume six pending shards (2–7), 54 provinces; reuse the verified PBF and preserve district receipts. No email outreach.
