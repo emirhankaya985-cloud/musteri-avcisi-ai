@@ -111,10 +111,26 @@ jobs:
           OSM_SNAPSHOT_TIMESTAMP: ${{ steps.source.outputs.timestamp }}
           NATIONAL_SCAN_SHARD_INDEX: ${{ steps.shard.outputs.index }}
           NATIONAL_SCAN_SHARD_COUNT: '9'
+          NATIONAL_SCAN_CATCHUP: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Run remaining six national province shards 20261208' }}
           AUTO_MAIL_ENABLED: 'false'
           OWNER_APPROVED_MAIL_ENABLED: 'false'
           OWNER_NEW_LEAD_NOTICES: 'false'
-        run: python -m leadhunter.national_district_scan
+        run: |
+          set -euo pipefail
+          if [[ "$NATIONAL_SCAN_CATCHUP" == "true" ]]; then
+            failed=0
+            # Six incomplete shards as verified in private Neon on 2026-12-08.
+            # Reuse this job's checksum-verified local PBF; preserve durable receipts.
+            for index in 2 3 4 5 6 7; do
+              echo "NATIONAL_CATCHUP: shard=$index"
+              if ! NATIONAL_SCAN_SHARD_INDEX="$index" python -m leadhunter.national_district_scan; then
+                failed=1
+                echo "::warning::Shard $index requires another scan; continuing other shards."
+              fi
+            done
+            exit "$failed"
+          fi
+          python -m leadhunter.national_district_scan
       - name: Refresh the private company duplicate review queue
         if: success()
         env:
