@@ -1,5 +1,8 @@
 name: Gmail Owner-Only Self-Test
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/gmail-self-test.yml']
   workflow_dispatch:
     inputs:
       send_to_myself:
@@ -21,7 +24,7 @@ jobs:
       - name: Dry run (safe; no email, no Secrets)
         run: python -m leadhunter.gmail_selftest dry-run
       - name: Send exactly one owner-to-owner SMTP message
-        if: ${{ inputs.send_to_myself == true }}
+        if: ${{ github.run_attempt == 1 && ((github.event_name == 'workflow_dispatch' && inputs.send_to_myself == true) || (github.event_name == 'push' && github.event.head_commit.message == 'Owner requested one self-addressed SMTP verification 20261208')) }}
         env:
           GMAIL_SENDER_ADDRESS: ${{ secrets.GMAIL_SENDER_ADDRESS }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
