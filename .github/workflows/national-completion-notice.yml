@@ -1,0 +1,36 @@
+name: National Coverage Owner Notice
+on:
+  workflow_run:
+    workflows: ["Manual National OSM District Scan (No Outreach)"]
+    types: [completed]
+  schedule:
+    - cron: '47 * * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/national-completion-notice.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: national-completion-owner-notice
+  cancel-in-progress: false
+jobs:
+  notify:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'psycopg[binary]==3.2.12'
+      - name: Verify 81 provinces and notify only configured sender
+        env:
+          REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
+          GMAIL_SENDER_ADDRESS: ${{ secrets.GMAIL_SENDER_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+        run: python -m leadhunter.national_completion_notice
