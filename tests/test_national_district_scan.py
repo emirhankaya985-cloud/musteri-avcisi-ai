@@ -253,8 +253,31 @@ class DistrictPbfAttributionTests(unittest.TestCase):
             def is_way(self): return True
             nodes = [_Node(.4, .4), _Node(.6, .6), _Node(.4, .6),
                      _Node(.6, .4), _Node(.4, .4)]
-        with self.assertRaisesRegex(ValueError, "crosses or ambiguously"):
+        with self.assertRaisesRegex(scan.AmbiguousInvalidWay, "crosses or ambiguously") as caught:
             scan._object_point(_Way(), {"area": "yes"}, self.index)
+        self.assertEqual(caught.exception.district_ids,
+                         frozenset({"relation/101", "relation/102"}))
+
+    def test_invalid_crossing_way_does_not_abort_unaffected_candidates(self):
+        import osmium
+        pbf = Path(self.temp_dir.name) / "ambiguous-way.osm.pbf"
+        header = osmium.io.Header()
+        header.set("osmosis_replication_timestamp", "2026-11-27T00:00:00Z")
+        with osmium.SimpleWriter(pbf, header=header) as writer:
+            for node_id, xy in ((11, (.4, .4)), (12, (.6, .6)),
+                                (13, (.4, .6)), (14, (.6, .4))):
+                writer.add_node(osmium.osm.mutable.Node(id=node_id, location=xy))
+            writer.add_node(osmium.osm.mutable.Node(
+                id=15, location=(.1, .1),
+                tags={"name": "Safe Florist", "shop": "florist"}))
+            writer.add_way(osmium.osm.mutable.Way(
+                id=905, nodes=[11, 12, 13, 14, 11],
+                tags={"name": "Crossing Florist", "shop": "florist"}))
+        result = scan.collect_district_leads(pbf, self.index)
+        self.assertEqual(result["geometry_blocked_districts"],
+                         frozenset({"relation/101", "relation/102"}))
+        self.assertEqual(result["unassigned_count"], 1)
+        self.assertEqual(result["leads_by_district"]["relation/101"][0]["id"], "node/15")
 
 
 class AttemptRecoveryTests(unittest.TestCase):

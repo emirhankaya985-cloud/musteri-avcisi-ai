@@ -21,6 +21,8 @@ BRANCH = "main"
 API_ROOT = f"https://api.github.com/repos/{OWNER}/{REPOSITORY}"
 SOURCE_WORKFLOW = "osm-incremental-discovery.yml"
 SCAN_WORKFLOW = "lead-digest.yml"
+GMAIL_WORKFLOW = "gmail-delivery-watch.yml"
+NATIONAL_WORKFLOW = "national-district-scan.yml"
 SOURCE_HOUR_UTC = 9  # 12:05 Istanbul
 SCAN_HOURS_UTC = range(24)  # hourly, around the clock
 GRACE_MINUTES = 12
@@ -52,6 +54,11 @@ def _expected_slots(now: datetime) -> list[tuple[str, datetime]]:
         scan_slot = now.replace(minute=13, second=0, microsecond=0)
         if now >= scan_slot + timedelta(minutes=GRACE_MINUTES):
             slots.append((SCAN_WORKFLOW, scan_slot))
+    # The hourly backstop also recovers read-only Gmail and the daily national scan.
+    if now.minute == 40:
+        slots.append((GMAIL_WORKFLOW, now.replace(minute=7, second=0, microsecond=0)))
+        if now.hour == 1:
+            slots.append((NATIONAL_WORKFLOW, now.replace(minute=0, second=0, microsecond=0)))
     return slots
 
 
@@ -137,7 +144,10 @@ def _list_runs(opener, workflow: str, slot_start: datetime, token: str,
 
 def _dispatch(opener, workflow: str, token: str) -> None:
     url = f"{API_ROOT}/actions/workflows/{workflow}/dispatches"
-    body = json.dumps({"ref": BRANCH}).encode("utf-8")
+    payload = {"ref": BRANCH}
+    if workflow == NATIONAL_WORKFLOW:
+        payload["inputs"] = {"shard_index": "auto"}
+    body = json.dumps(payload).encode("utf-8")
     with _request(opener, url, token, data=body):
         pass  # A 204 response is the expected acknowledgement.
 
@@ -157,6 +167,8 @@ def run(now=None, *, env=None, opener=urlopen, output=print) -> int:
         if workflow == SOURCE_WORKFLOW:
             slot_end = slot_start.replace(hour=14, minute=0, second=0,
                                           microsecond=0)
+        elif workflow == NATIONAL_WORKFLOW:
+            slot_end = slot_start + timedelta(days=1)
         else:
             slot_end = None
         runs = _list_runs(opener, workflow, slot_start, token, slot_end)

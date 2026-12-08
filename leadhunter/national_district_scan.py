@@ -162,6 +162,14 @@ def _query_districts_for_valid_points(points, district_index):
     return owners
 
 
+class AmbiguousInvalidWay(ValueError):
+    """Source geometry is ambiguous; affected districts must remain incomplete."""
+
+    def __init__(self, osm_id, district_ids):
+        self.district_ids = frozenset(district_ids)
+        super().__init__(f"Eligible OSM way/{osm_id} invalid polygon crosses or ambiguously meets districts")
+
+
 def _object_point(obj, tags, district_index=None):
     """Resolve an OSM node/way to Shapely's exact point-on-surface."""
     Point, LineString, Polygon, _shape, _STRtree = _shapely()
@@ -216,8 +224,20 @@ def _object_point(obj, tags, district_index=None):
             for index in district_index["tree"].query(feature)
             if district_index["polygons"][int(index)].covers(feature)
         }
-        if len(line_hits) != 1 or unique_district_for_point(point, district_index) not in line_hits:
-            raise ValueError(f"Eligible OSM way/{int(obj.id)} invalid polygon crosses or ambiguously meets districts")
+        affected = {
+            district_index["relation_ids"][int(index)]
+            for index in district_index["tree"].query(feature, predicate="intersects")
+        }
+        if not affected:
+            return None  # Bounding boxes overlap, but no selected district does.
+        if len(line_hits) != 1 or affected != line_hits:
+            raise AmbiguousInvalidWay(int(obj.id), affected)
+        try:
+            owner = unique_district_for_point(point, district_index)
+        except ValueError as exc:
+            raise AmbiguousInvalidWay(int(obj.id), affected) from exc
+        if owner not in line_hits:
+            raise AmbiguousInvalidWay(int(obj.id), affected)
     return point
 
 
@@ -289,8 +309,8 @@ def collect_district_leads(pbf_path, district_index, *,
     Node locations are read directly and way vertices come from Pyosmium's
     disk-backed ``with_locations('sparse_file_array')`` cache. Tagged relation
     leads are resolved in a second pass using Pyosmium assembled multipolygons.
-    Every object gets a unique point-on-surface owner; ambiguous hits abort the
-    whole attribution before any Neon attempt begins.
+    Every attributed object gets a unique point-on-surface owner. Invalid ways
+    crossing boundaries block only affected districts; other ambiguity fails closed.
     """
     try:
         import osmium
@@ -303,6 +323,7 @@ def collect_district_leads(pbf_path, district_index, *,
 
     leads_by_district = defaultdict(dict)
     overflow_districts = set()
+    geometry_blocked_districts = set()
     seen_objects = set()
     relation_leads = {}
     pending_attribution = []
@@ -362,7 +383,12 @@ def collect_district_leads(pbf_path, district_index, *,
                 raise ValueError("Eligible OSM relation count exceeds the configured safety bound")
             relation_leads[int(obj.id)] = lead
             continue
-        point = _object_point(obj, tags, district_index)
+        try:
+            point = _object_point(obj, tags, district_index)
+        except AmbiguousInvalidWay as exc:
+            geometry_blocked_districts.update(exc.district_ids)
+            retain(lead, None)
+            continue
         if point is not None:
             queue_attribution(lead, point)
 
@@ -398,6 +424,7 @@ def collect_district_leads(pbf_path, district_index, *,
             for relation_id, leads in leads_by_district.items()
         },
         "overflow_districts": frozenset(overflow_districts),
+        "geometry_blocked_districts": frozenset(geometry_blocked_districts),
         "candidate_count": total,
         "unassigned_count": unassigned,
     }
@@ -675,6 +702,8 @@ def run(env=None, *, connection=None, output=print, now=None):
             district_index = build_district_index(extraction["geometries"], district_to_province)
         with _scan_phase(output, "business_candidate_attribution"):
             attribution = collect_district_leads(pbf_path, district_index)
+        geometry_blocked = attribution.get("geometry_blocked_districts", frozenset())
+        output(f"NATIONAL_SCAN_GEOMETRY: blocked_districts={len(geometry_blocked)}")
         output("NATIONAL_SCAN_ATTRIBUTION: "
                f"candidates={attribution['candidate_count']}; "
                f"unassigned={attribution['unassigned_count']}; "
@@ -725,7 +754,7 @@ def run(env=None, *, connection=None, output=print, now=None):
             try:
                 for relation_id in remaining:
                     observed_at = datetime.now(timezone.utc).isoformat()
-                    if relation_id in attribution["overflow_districts"]:
+                    if relation_id in attribution["overflow_districts"] or relation_id in geometry_blocked:
                         record_item_result(
                             connection, code, attempt_id, relation_id,
                             succeeded=False, observed_at=observed_at, error_code="other",
@@ -764,7 +793,7 @@ def run(env=None, *, connection=None, output=print, now=None):
                 if item in set(plans[code]["work_item_ids"])
                 and receipt.get("source_sha256") == digest
             )
-            failed_items = sum(item in attribution["overflow_districts"] for item in remaining)
+            failed_items = sum(item in attribution["overflow_districts"] or item in geometry_blocked for item in remaining)
             output(f"NATIONAL_DISTRICT_PROVINCE: code={code}; "
                    f"snapshot_receipts={province_current}; failed={failed_items}; "
                    f"source_sha256={digest}")

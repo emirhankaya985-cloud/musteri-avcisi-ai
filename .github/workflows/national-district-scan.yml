@@ -5,8 +5,8 @@ on:
       shard_index:
         description: Nine-way province shard (0–8). Scheduled runs select a stable daily shard.
         type: choice
-        options: ['0', '1', '2', '3', '4', '5', '6', '7', '8']
-        default: '0'
+        options: ['auto', '0', '1', '2', '3', '4', '5', '6', '7', '8']
+        default: 'auto'
   push:
     branches: [main]
     paths: ['.github/ops/one-time-national-district-scan-20261128.txt']
@@ -93,7 +93,7 @@ jobs:
           REQUESTED_SHARD_INDEX: ${{ inputs.shard_index }}
         run: |
           set -euo pipefail
-          if [[ -n "${REQUESTED_SHARD_INDEX:-}" ]]; then
+          if [[ -n "${REQUESTED_SHARD_INDEX:-}" && "$REQUESTED_SHARD_INDEX" != auto ]]; then
             [[ "$REQUESTED_SHARD_INDEX" =~ ^[0-8]$ ]]
             index="$REQUESTED_SHARD_INDEX"
           else
