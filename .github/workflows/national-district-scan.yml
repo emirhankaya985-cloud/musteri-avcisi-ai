@@ -9,7 +9,7 @@ on:
         default: 'auto'
   push:
     branches: [main]
-    paths: ['.github/ops/one-time-national-district-scan-20261128.txt']
+    paths: ['.github/ops/national-catchup-shards-6-7-20261211.txt']
   schedule:
     # One resumable province shard per day; nine shards cover all 81 provinces.
     - cron: '0 1 * * *'
@@ -24,6 +24,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 220
     steps:
+      - name: Verify one-time main-branch scan marker
+        if: github.event_name == 'push'
+        env:
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+          REPO_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == 'refs/heads/main' && "$REPO_DEFAULT_BRANCH" == 'main' ]]
+          [[ "${HEAD_MESSAGE%%$'\n'*}" == 'Ops: resume national scan shards 6 and 7 (20261211)' ]]
+          [[ "${GITHUB_RUN_ATTEMPT:-0}" == '1' ]]
+          [[ "$(date -u +%s)" -lt "$(date -ud '2026-12-12 02:00:00 UTC' +%s)" ]]
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
@@ -111,7 +122,7 @@ jobs:
           OSM_SNAPSHOT_TIMESTAMP: ${{ steps.source.outputs.timestamp }}
           NATIONAL_SCAN_SHARD_INDEX: ${{ steps.shard.outputs.index }}
           NATIONAL_SCAN_SHARD_COUNT: '9'
-          NATIONAL_SCAN_CATCHUP: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Run remaining six national province shards 20261208' }}
+          NATIONAL_SCAN_CATCHUP: ${{ github.event_name == 'push' }}
           AUTO_MAIL_ENABLED: 'false'
           OWNER_APPROVED_MAIL_ENABLED: 'false'
           OWNER_NEW_LEAD_NOTICES: 'false'
@@ -119,9 +130,9 @@ jobs:
           set -euo pipefail
           if [[ "$NATIONAL_SCAN_CATCHUP" == "true" ]]; then
             failed=0
-            # Six incomplete shards as verified in private Neon on 2026-12-08.
+            # Only the two incomplete shards verified in production on 2026-12-11.
             # Reuse this job's checksum-verified local PBF; preserve durable receipts.
-            for index in 2 3 4 5 6 7; do
+            for index in 6 7; do
               echo "NATIONAL_CATCHUP: shard=$index"
               if ! NATIONAL_SCAN_SHARD_INDEX="$index" python -m leadhunter.national_district_scan; then
                 failed=1
