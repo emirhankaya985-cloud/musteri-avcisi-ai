@@ -98,10 +98,11 @@ jobs:
         with:
           path: /tmp/national-osm-district
           key: ${{ steps.pbf-key.outputs.key }}
-      - name: Select explicit or deterministic daily province shard
+      - name: Prioritize unfinished provinces on scheduled scans
         id: shard
         env:
           REQUESTED_SHARD_INDEX: ${{ inputs.shard_index }}
+          REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
         run: |
           set -euo pipefail
           if [[ -n "${REQUESTED_SHARD_INDEX:-}" && "$REQUESTED_SHARD_INDEX" != auto ]]; then
@@ -111,8 +112,51 @@ jobs:
             day_of_year="$(date -u +%j)"
             index="$((10#$day_of_year % 9))"
           fi
+          chosen_codes=""
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            selection="$(python - "$index" <<'PY'
+          import os
+          import sys
+
+          from leadhunter.national_district_scan import partition_province_codes
+          from leadhunter.review_private import connect_private_database
+
+          start = int(sys.argv[1])
+          expected = [f"{code:02d}" for code in range(1, 82)]
+          connection = connect_private_database(os.environ["REVIEW_DATABASE_URL"])
+          try:
+              with connection.transaction(), connection.cursor() as cursor:
+                  cursor.execute("SET TRANSACTION READ ONLY")
+                  cursor.execute("SET LOCAL statement_timeout = '15s'")
+                  cursor.execute(
+                      "SELECT province_code, status FROM owner_province_scan_coverage ORDER BY province_code"
+                  )
+                  rows = cursor.fetchall()
+          except Exception:
+              raise SystemExit("Read-only coverage selection failed") from None
+          finally:
+              connection.close()
+
+          if [str(row[0]) for row in rows] != expected:
+              raise SystemExit("Coverage registry does not contain the exact 81 province codes")
+          incomplete = {str(code) for code, status in rows if status != "completed"}
+          for offset in range(9):
+              shard = (start + offset) % 9
+              codes = [code for code in partition_province_codes(expected, shard, 9) if code in incomplete]
+              if codes:
+                  print(shard, ",".join(codes), sep="|")
+                  break
+          else:
+              print(f"{start}|")
+          PY
+            )"
+            IFS='|' read -r index chosen_codes <<< "$selection"
+            [[ "$index" =~ ^[0-8]$ ]]
+            [[ -z "$chosen_codes" || "$chosen_codes" =~ ^[0-9]{2}(,[0-9]{2}){0,8}$ ]]
+          fi
           echo "index=$index" >> "$GITHUB_OUTPUT"
-          echo "NATIONAL_SCAN_SHARD: index=$index; count=9"
+          echo "province_codes=$chosen_codes" >> "$GITHUB_OUTPUT"
+          echo "NATIONAL_SCAN_SHARD: index=$index; count=9; incomplete_provinces=${chosen_codes:-none}"
       - name: Attribute exact district geometries and commit resumable receipts
         env:
           REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
@@ -122,6 +166,7 @@ jobs:
           OSM_SNAPSHOT_TIMESTAMP: ${{ steps.source.outputs.timestamp }}
           NATIONAL_SCAN_SHARD_INDEX: ${{ steps.shard.outputs.index }}
           NATIONAL_SCAN_SHARD_COUNT: '9'
+          SCHEDULED_UNFINISHED_CODES: ${{ steps.shard.outputs.province_codes }}
           NATIONAL_SCAN_CATCHUP: ${{ github.event_name == 'push' }}
           AUTO_MAIL_ENABLED: 'false'
           OWNER_APPROVED_MAIL_ENABLED: 'false'
@@ -140,6 +185,10 @@ jobs:
               fi
             done
             exit "$failed"
+          fi
+          if [[ -n "$SCHEDULED_UNFINISHED_CODES" ]]; then
+            unset NATIONAL_SCAN_SHARD_INDEX NATIONAL_SCAN_SHARD_COUNT
+            export NATIONAL_SCAN_PROVINCE_CODES="$SCHEDULED_UNFINISHED_CODES"
           fi
           python -m leadhunter.national_district_scan
       - name: Refresh the private company duplicate review queue
