@@ -51,53 +51,6 @@ jobs:
         env:
           REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
         run: python -m leadhunter.national_district_scan --preflight
-      - name: Choose weekly public PBF cache key
-        id: pbf-key
-        run: echo "key=national-turkey-pbf-v1-$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
-      - name: Restore public Turkey PBF cache
-        id: pbf-cache
-        uses: actions/cache/restore@v4
-        continue-on-error: true
-        with:
-          path: /tmp/national-osm-district
-          key: ${{ steps.pbf-key.outputs.key }}
-      - name: Download and verify the free Geofabrik Turkey PBF
-        id: source
-        timeout-minutes: 65
-        run: |
-          set -euo pipefail
-          mkdir -p /tmp/national-osm-district
-          cd /tmp/national-osm-district
-          url='https://download.geofabrik.de/europe/turkey-latest.osm.pbf'
-          validate_snapshot() {
-            md5sum --check turkey-latest.osm.pbf.md5 || return 1
-            test "$(stat -c %s turkey-latest.osm.pbf)" -gt 100000000 || return 1
-            test "$(stat -c %s turkey-latest.osm.pbf)" -le 2147483648 || return 1
-            sha="$(sha256sum turkey-latest.osm.pbf | cut -d' ' -f1)" || return 1
-            timestamp="$(PYTHONPATH="$GITHUB_WORKSPACE" python -c 'import sys; from leadhunter.district_pbf_geometry import verify_pbf_snapshot; print(verify_pbf_snapshot("turkey-latest.osm.pbf", sys.argv[1])["snapshot_timestamp"])' "$sha")" || return 1
-            test -n "$timestamp" || return 1
-          }
-          if [[ -f turkey-latest.osm.pbf && -f turkey-latest.osm.pbf.md5 ]] && validate_snapshot; then
-            echo 'NATIONAL_PBF_CACHE: verified cache hit; no country download'
-          else
-            rm -f turkey-latest.osm.pbf turkey-latest.osm.pbf.md5
-            curl --fail --location --silent --show-error --retry 1 \
-              --connect-timeout 30 --max-time 1800 "$url" -o turkey-latest.osm.pbf
-            curl --fail --location --silent --show-error --retry 1 \
-              --connect-timeout 30 --max-time 45 "$url.md5" -o turkey-latest.osm.pbf.md5
-            validate_snapshot
-            echo 'NATIONAL_PBF_CACHE: verified download'
-          fi
-          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
-          echo "timestamp=$timestamp" >> "$GITHUB_OUTPUT"
-          echo 'NATIONAL_PBF_SOURCE: Geofabrik MD5 verified; SHA-256 recorded; timestamp read from PBF header'
-      - name: Save verified public PBF immediately before scanning
-        if: steps.pbf-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        continue-on-error: true
-        with:
-          path: /tmp/national-osm-district
-          key: ${{ steps.pbf-key.outputs.key }}
       - name: Prioritize unfinished provinces on scheduled scans
         id: shard
         env:
@@ -157,6 +110,53 @@ jobs:
           echo "index=$index" >> "$GITHUB_OUTPUT"
           echo "province_codes=$chosen_codes" >> "$GITHUB_OUTPUT"
           echo "NATIONAL_SCAN_SHARD: index=$index; count=9; incomplete_provinces=${chosen_codes:-none}"
+      - name: Choose weekly public PBF cache key
+        id: pbf-key
+        run: echo "key=national-turkey-pbf-v1-$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - name: Restore public Turkey PBF cache
+        id: pbf-cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: /tmp/national-osm-district
+          key: ${{ steps.pbf-key.outputs.key }}
+      - name: Download and verify the free Geofabrik Turkey PBF
+        id: source
+        timeout-minutes: 65
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/national-osm-district
+          cd /tmp/national-osm-district
+          url='https://download.geofabrik.de/europe/turkey-latest.osm.pbf'
+          validate_snapshot() {
+            md5sum --check turkey-latest.osm.pbf.md5 || return 1
+            test "$(stat -c %s turkey-latest.osm.pbf)" -gt 100000000 || return 1
+            test "$(stat -c %s turkey-latest.osm.pbf)" -le 2147483648 || return 1
+            sha="$(sha256sum turkey-latest.osm.pbf | cut -d' ' -f1)" || return 1
+            timestamp="$(PYTHONPATH="$GITHUB_WORKSPACE" python -c 'import sys; from leadhunter.district_pbf_geometry import verify_pbf_snapshot; print(verify_pbf_snapshot("turkey-latest.osm.pbf", sys.argv[1])["snapshot_timestamp"])' "$sha")" || return 1
+            test -n "$timestamp" || return 1
+          }
+          if [[ -f turkey-latest.osm.pbf && -f turkey-latest.osm.pbf.md5 ]] && validate_snapshot; then
+            echo 'NATIONAL_PBF_CACHE: verified cache hit; no country download'
+          else
+            rm -f turkey-latest.osm.pbf turkey-latest.osm.pbf.md5
+            curl --fail --location --silent --show-error --retry 1 \
+              --connect-timeout 30 --max-time 1800 "$url" -o turkey-latest.osm.pbf
+            curl --fail --location --silent --show-error --retry 1 \
+              --connect-timeout 30 --max-time 45 "$url.md5" -o turkey-latest.osm.pbf.md5
+            validate_snapshot
+            echo 'NATIONAL_PBF_CACHE: verified download'
+          fi
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          echo "timestamp=$timestamp" >> "$GITHUB_OUTPUT"
+          echo 'NATIONAL_PBF_SOURCE: Geofabrik MD5 verified; SHA-256 recorded; timestamp read from PBF header'
+      - name: Save verified public PBF immediately before scanning
+        if: steps.pbf-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: /tmp/national-osm-district
+          key: ${{ steps.pbf-key.outputs.key }}
       - name: Attribute exact district geometries and commit resumable receipts
         env:
           REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
