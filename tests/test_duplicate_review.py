@@ -1,8 +1,8 @@
 """No-network, no-contact duplicate-company review regressions."""
 import unittest
-from leadhunter.duplicate_review import normalized, domain, phone, candidates, _write_batch
+from leadhunter.duplicate_review import normalized, domain, phone, candidates, _write_batch, sync
 import json
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock, patch
 
 
 def lead(name,category="Kuaför/berber",website="",telephone="",address=""):
@@ -89,6 +89,54 @@ class CompanyDuplicateReviewTests(unittest.TestCase):
         rows=[(f"node/{i}",lead("Zincir Market","Mağaza")) for i in range(251)]
         with self.assertRaisesRegex(RuntimeError,"group exceeds"):
             candidates(rows)
+
+    def test_bounded_quarantine_retains_independent_pairs_and_redacts_group_labels(self):
+        crowded=[(f"node/{i}",lead("Private Example Name","Mağaza")) for i in range(251)]
+        crowded[0]=("node/0",lead("Private Example Name","Mağaza",website="small.example"))
+        crowded[1]=("node/1",lead("Private Example Name","Mağaza",website="small.example"))
+        independent=[("way/1",lead("Unique Salon",telephone="+90 532 123 45 01")),
+                     ("way/2",lead("Elsewhere Salon",telephone="05321234501"))]
+        summary={}
+        pairs=candidates(crowded+independent, quarantine=summary)
+        self.assertEqual(summary,{"same_name_category_review":{"groups":1,"max_members":251}})
+        self.assertEqual(pairs[("node/0","node/1")],
+                         ("same_first_party_domain","same_name_category_review"))
+        self.assertEqual(pairs[("way/1","way/2")],("same_phone",))
+        self.assertNotIn(("node/2","node/3"),pairs)
+        self.assertNotIn("Private Example Name",json.dumps(summary))
+        reverse_summary={}
+        self.assertEqual(pairs,candidates((crowded+independent)[::-1],quarantine=reverse_summary))
+        self.assertEqual(summary,reverse_summary)
+
+    def test_partial_sync_only_upserts_bounded_pairs_and_reports_partial(self):
+        rows=[(f"node/{i}",lead("Private Example Name","Mağaza")) for i in range(251)]
+        rows += [("way/1",lead("Unique Salon",telephone="+90 532 123 45 01")),
+                 ("way/2",lead("Elsewhere Salon",telephone="05321234501"))]
+        conn=MagicMock()
+        cur=conn.cursor.return_value.__enter__.return_value
+        cur.fetchall.side_effect=[rows,[]]
+        cur.fetchone.side_effect=[(5,),(6,)]
+        emit=Mock()
+        self.assertEqual(sync(conn,emit),(1,1))
+        statement=[call.args[0] for call in cur.execute.call_args_list]
+        self.assertEqual(sum(query.startswith("INSERT") for query in statement),1)
+        self.assertTrue(all(not query.startswith(("DELETE","UPDATE")) for query in statement))
+        line=emit.call_args.args[0]
+        self.assertIn("queue_state=partial_manual_review_required",line)
+        self.assertIn("quarantined_oversized_groups=1",line)
+        self.assertNotIn("Private Example Name",line)
+        self.assertNotIn("way/1",line)
+
+    def test_global_cap_still_fails_before_queue_writes(self):
+        conn=MagicMock()
+        cur=conn.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[("way/1",lead("Some Salon")),
+                                    ("way/2",lead("Some Salon"))]
+        with patch("leadhunter.duplicate_review.MAX_CANDIDATE_PAIRS",0):
+            with self.assertRaisesRegex(RuntimeError,"volume exceeds"):
+                sync(conn)
+        conn.transaction.assert_not_called()
+        self.assertEqual(cur.execute.call_count,1)
 
     def test_bulk_write_preserves_evidence_and_never_changes_review_state(self):
         cur=Mock()
