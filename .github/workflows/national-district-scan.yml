@@ -9,7 +9,7 @@ on:
         default: 'auto'
   push:
     branches: [main]
-    paths: ['.github/ops/national-catchup-shards-6-7-20261211.txt']
+    paths: ['.github/ops/national-resume-incomplete-20261212.txt']
   schedule:
     # One resumable province shard per day; nine shards cover all 81 provinces.
     - cron: '0 1 * * *'
@@ -22,7 +22,7 @@ concurrency:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 220
+    timeout-minutes: ${{ github.event_name == 'push' && 340 || 220 }}
     steps:
       - name: Verify one-time main-branch scan marker
         if: github.event_name == 'push'
@@ -32,9 +32,9 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF" == 'refs/heads/main' && "$REPO_DEFAULT_BRANCH" == 'main' ]]
-          [[ "${HEAD_MESSAGE%%$'\n'*}" == 'Ops: resume national scan shards 6 and 7 (20261211)' ]]
+          [[ "${HEAD_MESSAGE%%$'\n'*}" == 'Ops: resume remaining national scan provinces (20261212)' ]]
           [[ "${GITHUB_RUN_ATTEMPT:-0}" == '1' ]]
-          [[ "$(date -u +%s)" -lt "$(date -ud '2026-12-12 02:00:00 UTC' +%s)" ]]
+          [[ "$(date -u +%s)" -lt "$(date -ud '2026-12-12 06:00:00 UTC' +%s)" ]]
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
@@ -138,6 +138,9 @@ jobs:
           }
           if [[ -f turkey-latest.osm.pbf && -f turkey-latest.osm.pbf.md5 ]] && validate_snapshot; then
             echo 'NATIONAL_PBF_CACHE: verified cache hit; no country download'
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            echo 'One-time resume requires the verified cached PBF; no download attempted.'
+            exit 1
           else
             rm -f turkey-latest.osm.pbf turkey-latest.osm.pbf.md5
             curl --fail --location --silent --show-error --retry 1 \
@@ -146,6 +149,9 @@ jobs:
               --connect-timeout 30 --max-time 45 "$url.md5" -o turkey-latest.osm.pbf.md5
             validate_snapshot
             echo 'NATIONAL_PBF_CACHE: verified download'
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$sha" == 'ff8c281451f18ab6bfcf1e1918875e3f2e47a913c08d05148f7618d40288dc7b' ]]
           fi
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
           echo "timestamp=$timestamp" >> "$GITHUB_OUTPUT"
@@ -175,13 +181,13 @@ jobs:
           set -euo pipefail
           if [[ "$NATIONAL_SCAN_CATCHUP" == "true" ]]; then
             failed=0
-            # Only the two incomplete shards verified in production on 2026-12-11.
-            # Reuse this job's checksum-verified local PBF; preserve durable receipts.
-            for index in 6 7; do
-              echo "NATIONAL_CATCHUP: shard=$index"
-              if ! NATIONAL_SCAN_SHARD_INDEX="$index" python -m leadhunter.national_district_scan; then
+            # Exact unresolved coverage at cutoff. Resume Istanbul first, then remaining provinces.
+            unset NATIONAL_SCAN_SHARD_INDEX NATIONAL_SCAN_SHARD_COUNT
+            for codes in 34 43,52,61,70,79 08,17,26,35,44,53,62,71,80; do
+              echo "NATIONAL_CATCHUP: provinces=$codes"
+              if ! NATIONAL_SCAN_PROVINCE_CODES="$codes" python -m leadhunter.national_district_scan; then
                 failed=1
-                echo "::warning::Shard $index requires another scan; continuing other shards."
+                echo "::warning::An incomplete group requires another scan; continuing other groups."
               fi
             done
             exit "$failed"
