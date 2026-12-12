@@ -26,6 +26,7 @@ SHARED_HOSTS=frozenset((
     "kolayrandevu.com"))
 MAX_CANDIDATE_PAIRS=250000
 WRITE_BATCH_SIZE=500
+MAX_GROUP_MEMBERS=250
 
 
 def normalized(value):
@@ -62,7 +63,7 @@ def phone(value):
     return raw if 10<=len(raw)<=15 else None
 
 
-def candidates(rows):
+def candidates(rows, *, quarantine=None):
     """Return {sorted(id_a,id_b): set(safe reason labels)}.
 
     Uses robust signals when present; exact name/category-only is a weak
@@ -89,17 +90,29 @@ def candidates(rows):
             if address and len(address)>=6:
                 buckets[("same_name_address",name,address,category)].add(lead_id)
     pairs=defaultdict(set)
-    for key,values in buckets.items():
+    withheld_membership=defaultdict(set)
+    for key,values in sorted(buckets.items()):
         if len(values)<2:
             continue
-        # Never silently omit a crowded group: halt and require manual
-        # eligibility review instead of fabricating complete dedup.
-        if len(values)>250:
-            raise RuntimeError("Duplicate group exceeds safe review limit")
+        # Never enumerate crowded groups. Strict callers still fail closed;
+        # bounded sync records a redacted manual-review handoff instead.
+        if len(values)>MAX_GROUP_MEMBERS:
+            if quarantine is None:
+                raise RuntimeError("Duplicate group exceeds safe review limit")
+            size=len(values)
+            stats=quarantine.setdefault(key[0],{"groups":0,"max_members":0})
+            stats["groups"]+=1
+            stats["max_members"]=max(stats["max_members"],size)
+            for member in values:
+                withheld_membership[member].add(key)
+            continue
         for left,right in combinations(sorted(values),2):
             pairs[(left,right)].add(key[0])
             if len(pairs)>MAX_CANDIDATE_PAIRS:
                 raise RuntimeError("Duplicate review candidate volume exceeds safe limit")
+    for (left,right), evidence in pairs.items():
+        if left in withheld_membership and right in withheld_membership:
+            evidence.update(key[0] for key in withheld_membership[left] & withheld_membership[right])
     return {pair:tuple(sorted(evidence)) for pair,evidence in pairs.items()}
 
 
@@ -123,7 +136,8 @@ def sync(conn,output=print):
     with conn.cursor() as cur:
         cur.execute("SELECT osm_id,lead_data FROM owner_leads ORDER BY osm_id")
         rows=cur.fetchall()
-    pair_map=candidates(rows)
+    quarantine={}
+    pair_map=candidates(rows,quarantine=quarantine)
     with conn.transaction():
         with conn.cursor() as cur:
             cur.execute("SELECT pg_advisory_xact_lock(785632014)")
@@ -150,7 +164,13 @@ def sync(conn,output=print):
                 _write_batch(cur,batch)
             cur.execute("SELECT count(*) FROM owner_duplicate_review_pairs")
             after=int(cur.fetchone()[0])
-    output("COMPANY_DUPLICATES: pairs_detected="+str(len(pair_map))+
+    if quarantine:
+        output("::warning title=Company duplicate review is partial::Oversized groups require manual review. No records were merged or removed.")
+    state="partial_manual_review_required" if quarantine else "complete"
+    output("COMPANY_DUPLICATES: queue_state="+state+
+           "; quarantined_oversized_groups="+str(sum(x["groups"] for x in quarantine.values()))+
+           "; quarantine_summary="+json.dumps(quarantine,sort_keys=True,separators=(",",":"))+
+           "; pairs_detected="+str(len(pair_map))+
            "; new_private_review_pairs="+str(after-before)+
            "; automatically_merged=0; outbound_business_mail=0")
     return len(pair_map), after-before
