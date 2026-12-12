@@ -1,0 +1,79 @@
+name: One-time Duplicate Review Production Proof (Read Only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/ops/duplicate-review-readonly-proof-20261212.txt']
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: github.repository_owner == 'emirhankaya985-cloud' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Verify one-time read-only scope
+        env:
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+          REPO_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$REPO_DEFAULT_BRANCH" == main && "${GITHUB_RUN_ATTEMPT:-0}" == 1 ]]
+          [[ "${HEAD_MESSAGE%%$'\n'*}" == 'Ops: verify duplicate review on production read-only (20261212)' ]]
+          [[ "$(date -u +%s)" -lt "$(date -ud '2026-12-12 10:00:00 UTC' +%s)" ]]
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install pinned private Postgres client
+        run: python -m pip install 'psycopg[binary]==3.2.12'
+      - name: Evaluate actual candidates without writes or contact
+        env:
+          REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from leadhunter.duplicate_review import candidates, MAX_CANDIDATE_PAIRS, MAX_GROUP_MEMBERS
+          from leadhunter.review_private import connect_private_database
+
+          try:
+              db = connect_private_database(os.environ["REVIEW_DATABASE_URL"])
+              try:
+                  with db.transaction(), db.cursor() as cursor:
+                      cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                      cursor.execute("SET LOCAL statement_timeout = '60s'")
+                      cursor.execute("SHOW transaction_read_only")
+                      if cursor.fetchone() != ("on",):
+                          raise RuntimeError("Read only was not enforced")
+                      cursor.execute("SELECT osm_id, jsonb_build_object("
+                                     "'name',lead_data->'name','category',lead_data->'category',"
+                                     "'address',lead_data->'address','website',lead_data->'website',"
+                                     "'phone',lead_data->'phone') FROM owner_leads "
+                                     "ORDER BY osm_id LIMIT 100001")
+                      rows = cursor.fetchall()
+              finally:
+                  db.close()
+          except Exception:
+              raise SystemExit("DUPLICATE_READONLY_PROOF: database proof failed; details withheld") from None
+          if not 0 < len(rows) <= 100000:
+              raise SystemExit("DUPLICATE_READONLY_PROOF: input outside bounded proof size")
+          quarantine = {}
+          try:
+              pairs = candidates(rows, quarantine=quarantine)
+          except Exception:
+              raise SystemExit("DUPLICATE_READONLY_PROOF: parser fenced the input; no writes or sends") from None
+          if len(pairs) > MAX_CANDIDATE_PAIRS or any(
+              value["max_members"] <= MAX_GROUP_MEMBERS for value in quarantine.values()
+          ):
+              raise SystemExit("DUPLICATE_READONLY_PROOF: unexpected limits")
+          state = "partial_manual_review_required" if quarantine else "complete"
+          if quarantine:
+              print("::warning title=Duplicate review is partial::Oversized groups require manual review.")
+          print("DUPLICATE_READONLY_PROOF: " + json.dumps({
+              "state": state, "rows": len(rows), "candidates": len(pairs),
+              "group_summary": quarantine, "db_writes": 0, "outbound": 0,
+          }, sort_keys=True, separators=(",", ":")))
+          PY

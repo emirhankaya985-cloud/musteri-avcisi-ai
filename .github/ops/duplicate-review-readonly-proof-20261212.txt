@@ -1,0 +1,1 @@
+Expire at 10:00 UTC on 2026-12-12. Read-only proof with only aggregate results, no sends or queue writes.
