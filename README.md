@@ -57,7 +57,7 @@ Saatlik workflow artık `AUTO_MAIL_ENABLED=true` gönderim talebini taşır; **b
 - Gönderilecek **birebir adres** için kanıt referansı bulunan, güncel ve iptal edilmemiş bir alıcı izin kaydı veya işletmenin tacir/esnaf statüsü + İYS kayıt/ret sonucu doğrulaması. OSM şirket etiketi, genel e-posta ve MX kaydı yeterli değildir.
 - Gönderimin daha önce aynı e-posta adresine ya da güçlü biçimde aynı işletmeye yapılmamış olması; ret edilen, belirsiz veya gönderilmiş kayıtların korunması.
 - Günlük Türkiye saatine göre en fazla 5 gerçek SMTP claim'i; PostgreSQL advisory lock altında tek işlem.
-- En az 10 SMTP kabul kaydında **%15 veya üzeri başarısız teslimat** varsa küresel gönderim durur. Mevcut 15 kabul / 3 başarısız teslimat = %20, bu nedenle **bugün gerçek mail gönderilmeyecek**. Bot yalnızca sahibine yeni fırsat ve gönderilmemiş taslak gösterecektir.
+- En az 10 SMTP kabul kaydında **%15 veya üzeri başarısız teslimat** varsa küresel gönderim durur. 1 Kasım 2026 tarihli ara kayıt: 15 kabul / 3 başarısız teslimat = %20. 24 Kasım tarihli sonraki kayıt: 15 kabul / 4 başarısız teslimat = %26,7. Bu tarihsel oranlar güncel CRM sayacı değildir. Bot yalnızca sahibine yeni fırsat ve gönderilmemiş taslak gösterecektir.
 
 İYS bağlantısı henüz gerçek hayatta yapılmadı; hiçbir müşteri kaydına sahte onay veya ret doğrulaması işlenmedi. Bu engeller çözülmeden SMTP sonucunu başarı olarak raporlama.
 
@@ -81,3 +81,9 @@ Her taramada adaylar **2 → 1 → 3** sırasıyla değerlendirilir:
 Eksik OSM etiketi bilinmeyen veridir; yokluğu kanıtlamaz. Eşleşmeyen işletme “araştırma gerekli” olarak kalır. Altı ağırlıklı bileşen (ihtiyaç 30, iletişim doğruluğu 20, hizmet uyumu 20, ticari potansiyel 15, dijital açık 10, güncellik 5) için kanıt yoksa puan uydurulmaz; kapsama ve olası aralık gösterilir. Bu ticari puan, araştırma tamlığı puanından ayrıdır.
 
 Aynı sınıfta daha yüksek kayıt tamlığı (mevcut 0–100 araştırma puanı) önce gelir. Sınıflandırma e-posta izni değildir. Gerçek gönderim için özel kayıttaki güncel izin/İYS ve ret kontrolü, tekrar gönderim koruması, günlük kota ve gönderici itibarı devresi zorunludur. Tarihsel teslimat başarısızlıkları gönderici devresini kapalı tutuyorsa otomatik tarama devam eder, işletmelere SMTP göndermez.
+
+## Operasyonel gösterge ayrımı — Aralık 2026
+
+- Veritabanı geçişinden sonra gönderim geçmişi eksikse, sıfır kayıt sıfır hata veya başarılı teslimat anlamına gelmez. `history_incomplete=True` durumunda gönderici kapalı kalır; geçmiş teslimat, ret ve mükerrerlik kanıtları doğrulanmadan bu durum temizlenmez.
+- İş akışının yeşil olması SMTP gönderimi veya gelen kutusu teslimi kanıtı değildir. SMTP kabulü, teslimat doğrulaması ve ayrı test gönderimleri birbirinden ayrı raporlanır.
+- `owner_scan_attempts` tarama girişimlerini (atlananlar dahil), `owner_scan_run_metrics` ise ölçümü kaydedilmiş taramaları temsil eder. İlk tablonun dolu, ikincisinin boş olması tek başına taramanın hiç çalışmadığını göstermez; eksik ölçüm üretilmiş gibi doldurulmaz.
