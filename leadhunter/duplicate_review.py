@@ -164,6 +164,8 @@ def sync(conn,output=print):
                 _write_batch(cur,batch)
             cur.execute("SELECT count(*) FROM owner_duplicate_review_pairs")
             after=int(cur.fetchone()[0])
+    if quarantine:
+        output("::warning title=Company duplicate review is partial::Oversized groups require manual review. No records were merged or removed.")
     state="partial_manual_review_required" if quarantine else "complete"
     output("COMPANY_DUPLICATES: queue_state="+state+
            "; quarantined_oversized_groups="+str(sum(x["groups"] for x in quarantine.values()))+
