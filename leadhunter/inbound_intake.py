@@ -57,6 +57,22 @@ def application(environ, start_response, *, store=save_request, config=None):
             ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"),
         ])
         return [data]
+    if environ.get("REQUEST_METHOD") == "GET" and environ.get("PATH_INFO") == "/healthz":
+        return respond("200 OK", "ok")
+    if (cfg.get("INBOUND_ENABLED") != "true" and
+            cfg.get("INBOUND_PREVIEW") == "true" and
+            environ.get("REQUEST_METHOD") == "GET" and environ.get("PATH_INFO") == "/"):
+        preview = """<!doctype html><html lang="tr"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Müşteri Avcısı AI | Dijital çözümler</title>
+<style>body{font:16px system-ui;background:#f1f5f9;color:#18324a;margin:0}main{max-width:720px;margin:8vh auto;padding:28px}article{background:white;padding:20px;border-radius:12px;margin:12px 0}h1{font-size:clamp(28px,5vw,48px)}small{color:#52677a}</style>
+<main><small>ÖNİZLEME — Veri toplama kapalı</small><h1>İşletmeniz için dijital çözümler</h1>
+<p>İş süreçlerinizi sadeleştirin ve dijital varlığınızı geliştirin.</p>
+<article><h2>Web sitesi</h2><p>İşletmenizi ve hizmetlerinizi tanıtan mobil uyumlu sayfalar.</p></article>
+<article><h2>WhatsApp otomasyonu</h2><p>Sık sorulan sorular ve müşteri talepleri için iş akışları.</p></article>
+<article><h2>İşletme otomasyonu</h2><p>Tekrarlanan işlemleri azaltmaya yönelik dijital araçlar.</p></article>
+<p>Talep formu henüz açık değildir. Bu sayfa kişisel bilgi istemez.</p></main></html>"""
+        return respond("200 OK", preview, True)
     origin = cfg.get("INBOUND_PUBLIC_ORIGIN", "").rstrip("/")
     notice = cfg.get("INBOUND_PRIVACY_NOTICE", "").strip()
     version = cfg.get("INBOUND_NOTICE_VERSION", "").strip()
