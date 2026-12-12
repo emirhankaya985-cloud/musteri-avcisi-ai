@@ -33,6 +33,13 @@ class InboundTests(unittest.TestCase):
         self.assertIn("genel reklam", result["body"])
         self.assertEqual(result["headers"]["Cache-Control"],"no-store")
 
+    def test_preview_has_no_form_and_rejects_submission(self):
+        config = {"INBOUND_PREVIEW":"true","INBOUND_ENABLED":"false"}
+        page = self.request(config=config)
+        self.assertTrue(page["status"].startswith("200"))
+        self.assertNotIn("<form",page["body"])
+        self.assertTrue(self.request(self.valid(),config=config)["status"].startswith("503"))
+
     def test_valid_request(self):
         saved = []
         result = self.request(self.valid(),store=lambda e,s: saved.append((e,s)) or True)
