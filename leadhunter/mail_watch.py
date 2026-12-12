@@ -488,6 +488,20 @@ def deliver_pending(conn, pending, env, opener=None):
     return message_id
 
 
+def summarize_observed_notices(notices):
+    """Count recognized notices in this scan, not delivery or unique history."""
+    counts = {"failed": 0, "delayed": 0, "replies": 0}
+    for notice in notices:
+        if len(notice) < 2 or not isinstance(notice[1], str):
+            continue
+        state = notice[1]
+        if state in ("failed", "delayed"):
+            counts[state] += 1
+        elif state.startswith("reply:"):
+            counts["replies"] += 1
+    return counts
+
+
 def run(env=None, imap_factory=None, opener=None):
     env = os.environ if env is None else env
     notices = read_delivery_messages(env, imap_factory=imap_factory)
@@ -507,6 +521,11 @@ def run(env=None, imap_factory=None, opener=None):
         receipt = deliver_pending(db, pending, env, opener)
     finally:
         db.close()
+    observed = summarize_observed_notices(notices)
+    print("MAIL_WATCH_OBSERVED: window_days=35; "
+          "failed_notices={failed}; delayed_notices={delayed}; "
+          "reply_candidates={replies}; delivery_confirmed=unverified; "
+          "counts_are_per_scan=1; business_mail_sent=0".format(**observed))
     print(f"MAIL_WATCH: private_feedback_updated={changed}; "
           f"owner_alert_receipt_confirmed={bool(receipt)}; business_mail_sent=0")
     return changed, receipt
