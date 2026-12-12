@@ -121,6 +121,8 @@ class CompanyDuplicateReviewTests(unittest.TestCase):
         statement=[call.args[0] for call in cur.execute.call_args_list]
         self.assertEqual(sum(query.startswith("INSERT") for query in statement),1)
         self.assertTrue(all(not query.startswith(("DELETE","UPDATE")) for query in statement))
+        self.assertTrue(any("::warning title=Company duplicate review is partial::" in call.args[0]
+                            for call in emit.call_args_list))
         line=emit.call_args.args[0]
         self.assertIn("queue_state=partial_manual_review_required",line)
         self.assertIn("quarantined_oversized_groups=1",line)
