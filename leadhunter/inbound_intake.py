@@ -59,6 +59,9 @@ def application(environ, start_response, *, store=save_request, config=None):
         return [data]
     if environ.get("REQUEST_METHOD") == "GET" and environ.get("PATH_INFO") == "/healthz":
         return respond("200 OK", "ok")
+    if cfg.get("INTEREST_ENABLED") == "true" and cfg.get("INBOUND_ENABLED") != "true":
+        from .inbound_interest import serve
+        return serve(environ, respond, cfg)
     if (cfg.get("INBOUND_ENABLED") != "true" and
             cfg.get("INBOUND_PREVIEW") == "true" and
             environ.get("REQUEST_METHOD") == "GET" and environ.get("PATH_INFO") == "/"):
