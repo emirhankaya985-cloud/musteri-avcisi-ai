@@ -71,7 +71,7 @@ class ControlSafetyTests(unittest.TestCase):
         self.assertLess(outreach.index("Install offline acceptance"),
                         outreach.index("Verify offline acceptance before sending"))
         self.assertIn("MAIL_BATCH_LIMIT: '1'",outreach)
-        self.assertIn("AUTO_MAIL_DAILY_LIMIT: '6'",outreach)
+        self.assertIn("AUTO_MAIL_DAILY_LIMIT: '5'",outreach)
         self.assertIn("MAIL_HISTORY_RECONCILED: 'false'",outreach)
         self.assertIn("MAIL_FRESH_CONSENT_SINCE: '2026-12-07T03:58:00Z'",outreach)
         self.assertIn("MAIL_RECOVERY: new explicit consent only",outreach)
