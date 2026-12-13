@@ -65,7 +65,7 @@ def verify_config() -> None:
     assert "cron: '5,35 9 * * *'" in source
     assert "cron: '25 9-16 * * *'" in outreach
     assert "MAIL_BATCH_LIMIT: '1'" in outreach
-    assert "AUTO_MAIL_DAILY_LIMIT: '6'" in outreach
+    assert "AUTO_MAIL_DAILY_LIMIT: '5'" in outreach
     assert "MAIL_HISTORY_RECONCILED: 'false'" in outreach
     assert "MAIL_FRESH_CONSENT_SINCE: '2026-12-07T03:58:00Z'" in outreach
     assert "cron: '59 20 * * *'" in daily
