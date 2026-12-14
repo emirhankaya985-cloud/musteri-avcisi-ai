@@ -18,7 +18,7 @@ class _Cursor:
         return False
 
     def execute(self, sql, params=None):
-        if sql.startswith("SELECT osm_id,lead_data"):
+        if sql.startswith(("SELECT osm_id,lead_data", "SELECT osm_id,jsonb_build_object")):
             self.rows = self.db.leads
         elif "FROM owner_duplicate_geo_evidence" in sql:
             self.rows = self.db.geo
