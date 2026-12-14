@@ -15,7 +15,7 @@ from .contact_email import discover_email
 from .outreach import valid_recipient
 from .review_private import connect_private_database
 
-DEFAULT_BATCH_SIZE = 10
+DEFAULT_BATCH_SIZE = 25
 MAX_BATCH_SIZE = 50
 HOST_COOLDOWN = timedelta(days=30)
 RESEARCHER_VERSION = "2026-12-05-v3"
@@ -200,7 +200,7 @@ def _public_email_draft_lead(row):
 
 
 def run(connection=None, *, env=None, discover=discover_email, now=None,
-        batch_size=DEFAULT_BATCH_SIZE, output=print):
+        batch_size=DEFAULT_BATCH_SIZE, output=print, budget=None):
     """Research a small batch and return aggregate-only result counts.
 
     Recent attempts on the same website host suppress repeat fetches for 30
@@ -231,7 +231,8 @@ def run(connection=None, *, env=None, discover=discover_email, now=None,
         try:
             with db.cursor() as cur:
                 cur.execute("SELECT osm_id,lead_data,status FROM owner_leads "
-                            "WHERE status='review' ORDER BY updated_at,osm_id")
+                            "WHERE status='review' AND nullif(btrim(lead_data->>'website'),'') IS NOT NULL "
+                            "ORDER BY updated_at,osm_id")
                 rows = cur.fetchall()
             leads = [item for row in rows if (item := _eligible(row)) is not None]
             recent_hosts = {
@@ -242,10 +243,17 @@ def run(connection=None, *, env=None, discover=discover_email, now=None,
             }
             selected = []
             used_hosts = set()
+            if budget is not None:
+                budget.load(db)
+                batch_size = min(batch_size, budget.remaining)
+                if batch_size == 0:
+                    output('CONTACT_RESEARCH: daily limit already reached; smtp_attempts=0')
+                    return {**counts, 'skipped': True}
             for lead in leads:
                 counts["considered"] += 1
                 host = lead["_research_host"]
-                if host in recent_hosts or host in used_hosts:
+                if (host in recent_hosts or host in used_hosts
+                        or (budget is not None and budget.previously_claimed(host))):
                     counts["host_cooldown"] += 1
                     continue
                 selected.append(lead)
@@ -255,7 +263,20 @@ def run(connection=None, *, env=None, discover=discover_email, now=None,
             for lead in selected:
                 # Existing crawler enforces same-host URLs, public IPs, three
                 # pages, short timeouts, and unique-address-only results.
-                result = discover(lead)
+                if budget is not None:
+                    if not budget.can_start():
+                        output('CONTACT_RESEARCH: budget reached; remaining records stay pending')
+                        break
+                    if not budget.claim(db, lead['_research_host']):
+                        continue
+                    from .research_limits import SiteDeadline
+                    try:
+                        result = budget.examine(discover, lead)
+                    except SiteDeadline:
+                        output('CONTACT_RESEARCH: site deadline; pending for a later day')
+                        continue
+                else:
+                    result = discover(lead)
                 result = result if isinstance(result, dict) else lead
                 found = (result.get("email") and result.get("email_source")
                          and valid_recipient(str(result.get("email")).strip().casefold()))
@@ -266,6 +287,8 @@ def run(connection=None, *, env=None, discover=discover_email, now=None,
                 counts["researched"] += 1
                 if found:
                     counts["addresses_found"] += 1
+                    if budget is not None and not budget.can_start():
+                        continue  # Source finding is already saved; draft can resume later.
                     # Prepare a deterministic, unsent owner-review draft. This
                     # never changes marketing eligibility or calls SMTP.
                     from .automatic_mail import AutoMailStore
@@ -309,6 +332,8 @@ def run(connection=None, *, env=None, discover=discover_email, now=None,
             from .review_private import ReviewStore
             mail_store = AutoMailStore(ReviewStore(db))
             for row in draft_rows:
+                if budget is not None and not budget.can_start():
+                    break
                 lead = _public_email_draft_lead(row)
                 if not lead:
                     continue
@@ -345,9 +370,12 @@ def run(connection=None, *, env=None, discover=discover_email, now=None,
 
 
 if __name__ == "__main__":
-    raw_batch_size = os.environ.get("CONTACT_RESEARCH_BATCH_SIZE", "10")
+    from .research_limits import DailyResearchBudget, DAILY_LIMIT
+    raw_batch_size = os.environ.get("CONTACT_RESEARCH_BATCH_SIZE", "25")
     try:
         batch_size = int(raw_batch_size)
     except (TypeError, ValueError):
         raise SystemExit("CONTACT_RESEARCH_BATCH_SIZE must be an integer") from None
-    run(batch_size=batch_size)
+    if not 1 <= batch_size <= DAILY_LIMIT:
+        raise SystemExit('Production daily limit is 25 websites')
+    run(batch_size=batch_size, budget=DailyResearchBudget())

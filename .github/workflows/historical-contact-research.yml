@@ -5,8 +5,8 @@ on:
       batch_size:
         description: Public business websites to research in this one run (no SMTP)
         type: choice
-        options: ['10', '25', '50']
-        default: '10'
+        options: ['10', '25']
+        default: '25'
   schedule:
     # One free, bounded research batch per day, before the Istanbul daily report.
     - cron: '15 4 * * *'
@@ -28,11 +28,23 @@ jobs:
         run: python -m pip install 'psycopg[binary]==3.2.12'
       - name: Check the bounded researcher offline
         run: python -m unittest discover -s tests -p test_historical_contact_research.py -v
+      - name: Sync anonymous inbound totals into private CRM (no SMTP)
+        env:
+          REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
+        run: python -m leadhunter.inbound_crm_sync
       - name: Research selected bounded batch of business websites; no SMTP
         env:
           REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
           AUTO_MAIL_ENABLED: 'false'
           OWNER_APPROVED_MAIL_ENABLED: 'false'
           MAIL_DRAFT_MODE: 'template'
-          CONTACT_RESEARCH_BATCH_SIZE: ${{ inputs.batch_size || '10' }}
-        run: python -m leadhunter.historical_contact_research
+          CONTACT_RESEARCH_BATCH_SIZE: ${{ inputs.batch_size || '25' }}
+        run: |
+          set +e
+          timeout --signal=TERM 420s python -m leadhunter.historical_contact_research
+          status=$?
+          if [ "$status" = 124 ]; then
+            echo 'CONTACT_RESEARCH: hard budget reached; durable claims preserved'
+            exit 0
+          fi
+          exit "$status"
