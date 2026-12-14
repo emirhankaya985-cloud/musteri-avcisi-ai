@@ -134,7 +134,22 @@ def _write_batch(cur,batch):
 
 def sync(conn,output=print):
     with conn.cursor() as cur:
-        cur.execute("SELECT osm_id,lead_data FROM owner_leads ORDER BY osm_id")
+        # Only fields used by duplicate matching cross the database boundary.
+        # Full lead_data can contain large contact-research and mail-history JSON;
+        # downloading it on every hourly run needlessly consumes Neon egress.
+        cur.execute(
+            "SELECT osm_id,jsonb_build_object("
+            "'name',CASE WHEN length(lead_data->>'name')<=512 "
+            "THEN lead_data->>'name' END,"
+            "'category',CASE WHEN length(lead_data->>'category')<=128 "
+            "THEN lead_data->>'category' END,"
+            "'address',CASE WHEN length(lead_data->>'address')<=1024 "
+            "THEN lead_data->>'address' END,"
+            "'website',CASE WHEN length(lead_data->>'website')<=512 "
+            "THEN lead_data->>'website' END,"
+            "'phone',CASE WHEN length(lead_data->>'phone')<=128 "
+            "THEN lead_data->>'phone' END) "
+            "FROM owner_leads ORDER BY osm_id")
         rows=cur.fetchall()
     quarantine={}
     pair_map=candidates(rows,quarantine=quarantine)
