@@ -129,6 +129,20 @@ class CompanyDuplicateReviewTests(unittest.TestCase):
         self.assertNotIn("Private Example Name",line)
         self.assertNotIn("way/1",line)
 
+    def test_sync_projects_only_bounded_duplicate_fields_from_crm(self):
+        conn=MagicMock()
+        cur=conn.cursor.return_value.__enter__.return_value
+        cur.fetchall.side_effect=[[],[]]
+        cur.fetchone.side_effect=[(0,),(0,)]
+        sync(conn)
+        query=cur.execute.call_args_list[0].args[0]
+        self.assertIn("jsonb_build_object",query)
+        self.assertIn("FROM owner_leads ORDER BY osm_id",query)
+        self.assertNotIn("SELECT osm_id,lead_data",query)
+        self.assertNotIn("email_research",query)
+        self.assertNotIn("delivery_feedback",query)
+        for key in ("name","category","address","website","phone"):
+            self.assertIn("'"+key+"'",query)
     def test_global_cap_still_fails_before_queue_writes(self):
         conn=MagicMock()
         cur=conn.cursor.return_value.__enter__.return_value
