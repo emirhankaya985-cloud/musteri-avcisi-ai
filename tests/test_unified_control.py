@@ -66,7 +66,16 @@ class ControlSafetyTests(unittest.TestCase):
             self.assertIn("AUTO_MAIL_ENABLED: 'false'", source)
             self.assertNotIn("AUTO_MAIL_ENABLED: 'true'",source)
         outreach=(root/"execute-outreach.yml").read_text(encoding="utf-8")
-        self.assertIn("AUTO_MAIL_ENABLED: 'true'",outreach)
+        # Fail closed until CRM history and suppression evidence are restored.
+        self.assertIn("AUTO_MAIL_ENABLED: 'false'",outreach)
+        self.assertNotIn("AUTO_MAIL_ENABLED: 'true'",outreach)
+        self.assertIn("catch-up:\n    if: ${{ false }}",outreach)
+        self.assertIn("verified-mail:\n    if: ${{ false }}",
+                      (root/"verified-mail-batch.yml").read_text(encoding="utf-8"))
+        self.assertIn("if: ${{ false }} # CRM recovery hold",
+                      (root/"gmail-self-test.yml").read_text(encoding="utf-8"))
+        self.assertIn("if: ${{ false }} # CRM recovery hold",
+                      (root/"owner-alternate-smtp-test-20261208.yml").read_text(encoding="utf-8"))
         self.assertIn("'openpyxl==3.1.5'",outreach)
         self.assertLess(outreach.index("Install offline acceptance"),
                         outreach.index("Verify offline acceptance before sending"))
