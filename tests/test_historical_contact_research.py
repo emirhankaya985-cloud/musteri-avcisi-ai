@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 
 from leadhunter.historical_contact_research import (
-    RESEARCHER_VERSION, _eligible, _persist, _public_email_draft_lead, run)
+    LEAD_RESEARCH_SQL, SELECTED_LEAD_SQL, RESEARCHER_VERSION,
+    _eligible, _persist, _public_email_draft_lead, run)
 
 
 class FakeCursor:
@@ -37,10 +38,21 @@ class FakeCursor:
                 (key, value[0], value[1]) for key, value in self.db.rows.items()
                 if value[0].get("email_research", {}).get("status") == "public_address_found"
                 and value[1] == "review"
+            ][:params[-1]]
+        elif sql == LEAD_RESEARCH_SQL:
+            keys = ("website", "email_check", "_auto_mail", "_mail",
+                    "marketing_eligibility", "email_research", "email_research_attempt")
+            self.db.reply = [
+                (key, {**{field: data[field] for field in keys if field in data},
+                       "_has_email": bool(str(data.get("email") or "").strip())}, status)
+                for key, (data, status) in self.db.rows.items()
+                if status == "review" and data.get("website")
             ][:params[0]]
-        elif sql.startswith("SELECT osm_id,lead_data,status"):
-            self.db.reply = [(key, value[0], value[1])
-                             for key, value in self.db.rows.items()]
+        elif sql == SELECTED_LEAD_SQL:
+            key, ceiling = params
+            row = self.db.rows.get(key)
+            self.db.reply = ((key, *row) if row and row[1] == "review"
+                             and len(json.dumps(row[0]).encode()) <= ceiling else None)
         elif sql.startswith("UPDATE owner_leads"):
             raw, lead_id, website = params
             row = self.db.rows.get(lead_id)
@@ -90,6 +102,28 @@ def make(lead_id, **data):
 
 
 class HistoricalResearchTests(unittest.TestCase):
+    def test_projection_preserves_existing_email_and_hydrates_only_selected_row(self):
+        db = FakeDB([
+            make("node/1", website="https://existing.example", email="info@existing.example"),
+            make("node/2", website="https://new.example", name="Test business"),
+        ])
+        visited = []
+        def discover(lead):
+            visited.append((lead["id"], lead.get("name")))
+            return lead
+        run(db, discover=discover, output=lambda _: None)
+        self.assertEqual(visited, [("node/2", "Test business")])
+
+    def test_oversized_metadata_queue_stops_before_discovery(self):
+        db = FakeDB([make("node/1", website="https://one.example"),
+                     make("node/2", website="https://two.example")])
+        with patch("leadhunter.historical_contact_research.MAX_METADATA_ROWS", 1), \
+             patch("leadhunter.historical_contact_research._persist") as persist:
+            with self.assertRaisesRegex(RuntimeError, "row ceiling"):
+                run(db, discover=lambda _: self.fail("network forbidden"),
+                    output=lambda _: None)
+            persist.assert_not_called()
+
     def test_existing_draft_candidate_requires_same_host_source_and_public_research(self):
         base = {
             "website": "https://shop.example",
