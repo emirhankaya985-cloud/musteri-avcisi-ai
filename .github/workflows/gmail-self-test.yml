@@ -21,7 +21,7 @@ jobs:
       - name: Dry run (safe; no email, no Secrets)
         run: python -m leadhunter.gmail_selftest dry-run
       - name: Send exactly one owner-to-owner SMTP message
-        if: ${{ inputs.send_to_myself == true }}
+        if: ${{ false }} # CRM recovery hold
         env:
           GMAIL_SENDER_ADDRESS: ${{ secrets.GMAIL_SENDER_ADDRESS }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
