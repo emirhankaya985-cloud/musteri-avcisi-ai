@@ -8,6 +8,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verified-mail:
+    if: ${{ false }} # CRM recovery hold
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
