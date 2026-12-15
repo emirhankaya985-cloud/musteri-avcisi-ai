@@ -27,6 +27,8 @@ SHARED_HOSTS=frozenset((
 MAX_CANDIDATE_PAIRS=250000
 WRITE_BATCH_SIZE=500
 MAX_GROUP_MEMBERS=250
+MAX_CRM_READ_ROWS=5000
+MAX_GEO_READ_ROWS=20000
 
 
 def normalized(value):
@@ -149,8 +151,10 @@ def sync(conn,output=print):
             "THEN lead_data->>'website' END,"
             "'phone',CASE WHEN length(lead_data->>'phone')<=128 "
             "THEN lead_data->>'phone' END) "
-            "FROM owner_leads ORDER BY osm_id")
+            "FROM owner_leads ORDER BY osm_id LIMIT %s", (MAX_CRM_READ_ROWS+1,))
         rows=cur.fetchall()
+        if len(rows)>MAX_CRM_READ_ROWS:
+            raise RuntimeError("CRM duplicate read cap exceeded; incremental review required")
     quarantine={}
     pair_map=candidates(rows,quarantine=quarantine)
     with conn.transaction():
@@ -159,8 +163,11 @@ def sync(conn,output=print):
             # Location evidence is an independent signal. Its absence stays
             # unknown and never lowers/raises the identity score.
             cur.execute("SELECT lead_a,lead_b,location_band "
-                        "FROM owner_duplicate_geo_evidence")
-            location_bands={(a,b):band for a,b,band in cur.fetchall()}
+                        "FROM owner_duplicate_geo_evidence LIMIT %s", (MAX_GEO_READ_ROWS+1,))
+            geo_rows=cur.fetchall()
+            if len(geo_rows)>MAX_GEO_READ_ROWS:
+                raise RuntimeError("Duplicate geometry read cap exceeded; incremental review required")
+            location_bands={(a,b):band for a,b,band in geo_rows}
             cur.execute("SELECT count(*) FROM owner_duplicate_review_pairs")
             before=int(cur.fetchone()[0])
             # Bulk inserts retain exact pair evidence and human review states.

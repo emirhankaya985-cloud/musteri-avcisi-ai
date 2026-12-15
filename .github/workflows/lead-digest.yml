@@ -125,8 +125,8 @@ jobs:
           OWNER_APPROVED_MAIL_ENABLED: 'false'
           # Business mail is handled only by the separate hourly outreach workflow.
           AUTO_MAIL_ENABLED: 'false'
-          # Owner confirmed prior business mail history is recorded in this CRM.
-          MAIL_HISTORY_RECONCILED: 'true'
+          # Recovery hold: old mail history has NOT been restored.
+          MAIL_HISTORY_RECONCILED: 'false'
           MAIL_PREVIEW_IN_TELEGRAM: 'false'
           AUTO_MAIL_DAILY_LIMIT: '5'
           MAIL_DRAFT_MODE: template
@@ -135,7 +135,7 @@ jobs:
           DIGEST_DAILY_GUARD: 'false'
         run: python -m leadhunter.daily_scan
       - name: Record private hold evidence for newly discovered contacts (no SMTP)
-        if: success()
+        if: ${{ false }} # Full CRM audit held during recovery
         env:
           REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
         run: python -m leadhunter.recipient_audit
@@ -156,7 +156,7 @@ jobs:
           MIRROR_STEP_OUTCOME: ${{ steps.mirror.outcome }}
         run: python -m leadhunter.scan_attempts
       - name: Maintain private company-identity duplicate review queue
-        if: always()
+        if: ${{ false }} # Full CRM read held during recovery
         env:
           REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
         run: python -m leadhunter.duplicate_review

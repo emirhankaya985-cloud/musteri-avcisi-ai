@@ -83,8 +83,11 @@ def dry_run(conn=None, env=None):
     conn = conn or connect_private_database(env.get("REVIEW_DATABASE_URL"))
     try:
         with conn.cursor() as cur:
-            cur.execute("SELECT lead_data,status FROM owner_leads")
+            cur.execute("SELECT CASE WHEN octet_length(lead_data::text)<=32768 THEN lead_data END,status "
+                        "FROM owner_leads LIMIT 1001")
             rows = cur.fetchall()
+        if len(rows)>1000 or any(raw is None for raw,status in rows):
+            raise RuntimeError("Recipient audit read budget exceeded; bounded reconciliation required; no SMTP")
         total = len(rows)
         contacts = accepted = failed = delayed = eligible = reviewed = sendable = 0
         for raw, status in rows:

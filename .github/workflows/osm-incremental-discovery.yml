@@ -39,7 +39,7 @@ jobs:
           REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
         run: |
           set -euo pipefail
-          result="$(python -m leadhunter.incremental_discovery --preflight | tail -n 1)"
+          result="$(python -m leadhunter.recovery_quarantine --preflight | tail -n 1)"
           case "$result" in
             true|false) echo "due=$result" >> "$GITHUB_OUTPUT" ;;
             *) echo "Failed to check durable source date"; exit 1 ;;
@@ -80,7 +80,7 @@ jobs:
             -o /tmp/clients-osm-refresh/pilot.osm.pbf \
             /tmp/clients-osm-refresh/turkey-latest.osm.pbf
           test "$(stat -c %s /tmp/clients-osm-refresh/pilot.osm.pbf)" -gt 4096
-      - name: Register new IDs and queue changed existing businesses privately
+      - name: Stage bounded candidates privately, pending historical reconciliation
         if: steps.due.outputs.due == 'true'
         env:
           REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
@@ -92,9 +92,9 @@ jobs:
           OWNER_NEW_LEAD_NOTICES: 'false'
           OWNER_HOURLY_SUMMARY: 'false'
           MAIL_PREVIEW_IN_TELEGRAM: 'false'
-        run: python -m leadhunter.incremental_discovery
+        run: python -m leadhunter.recovery_quarantine
       - name: Refresh private company duplicate review after the source pass
-        if: steps.due.outputs.due == 'true' && success()
+        if: ${{ false }} # Full CRM duplicate scan held during recovery
         env:
           REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
         run: python -m leadhunter.duplicate_review

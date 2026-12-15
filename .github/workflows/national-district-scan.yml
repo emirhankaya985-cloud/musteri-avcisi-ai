@@ -21,6 +21,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   scan:
+    if: ${{ false }} # Recovery hold: national full-registry reads and CRM writes disabled
     runs-on: ubuntu-latest
     timeout-minutes: ${{ github.event_name == 'push' && 340 || 220 }}
     steps:
