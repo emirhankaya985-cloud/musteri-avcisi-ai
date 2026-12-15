@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 
 from leadhunter.historical_contact_research import (
-    RESEARCHER_VERSION, _eligible, _persist, _public_email_draft_lead, run)
+    DRAFT_ROWS_SQL, LEAD_RESEARCH_SQL, RESEARCHER_VERSION,
+    _eligible, _persist, _public_email_draft_lead, run)
 
 
 class FakeCursor:
@@ -38,7 +39,7 @@ class FakeCursor:
                 if value[0].get("email_research", {}).get("status") == "public_address_found"
                 and value[1] == "review"
             ][:params[0]]
-        elif sql.startswith("SELECT osm_id,lead_data,status"):
+        elif sql.startswith("SELECT osm_id,\\n jsonb_build_object("):
             self.db.reply = [(key, value[0], value[1])
                              for key, value in self.db.rows.items()]
         elif sql.startswith("UPDATE owner_leads"):
@@ -90,6 +91,14 @@ def make(lead_id, **data):
 
 
 class HistoricalResearchTests(unittest.TestCase):
+    def test_candidate_queries_project_bounded_fields_instead_of_full_crm_json(self):
+        for sql in (LEAD_RESEARCH_SQL, DRAFT_ROWS_SQL):
+            normalized = " ".join(sql.lower().split())
+            self.assertNotIn("select osm_id,lead_data", normalized)
+            self.assertIn("jsonb_build_object(", normalized)
+            self.assertIn("length(", normalized)
+        self.assertIn("limit %s", DRAFT_ROWS_SQL.lower())
+
     def test_existing_draft_candidate_requires_same_host_source_and_public_research(self):
         base = {
             "website": "https://shop.example",
