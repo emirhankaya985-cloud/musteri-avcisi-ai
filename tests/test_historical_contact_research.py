@@ -97,6 +97,7 @@ class HistoricalResearchTests(unittest.TestCase):
             self.assertNotIn("select osm_id,lead_data", normalized)
             self.assertIn("jsonb_build_object(", normalized)
             self.assertIn("length(", normalized)
+            self.assertIn("from owner_leads", normalized)
         self.assertIn("limit %s", DRAFT_ROWS_SQL.lower())
 
     def test_existing_draft_candidate_requires_same_host_source_and_public_research(self):
