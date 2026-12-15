@@ -20,6 +20,62 @@ MAX_BATCH_SIZE = 50
 HOST_COOLDOWN = timedelta(days=30)
 RESEARCHER_VERSION = "2026-12-05-v3"
 
+# Read only the fields needed to select bounded research candidates. In particular,
+# never ship the entire CRM JSON (which also contains mail/history evidence) per run.
+LEAD_RESEARCH_SQL = """
+SELECT osm_id,
+ jsonb_build_object(
+  'website',CASE WHEN length(lead_data->>'website')<=512 THEN lead_data->>'website' END,
+  '_has_email',length(btrim(coalesce(lead_data->>'email',''))) > 0,
+  'email_check',CASE WHEN length(lead_data->>'email_check')<=32 THEN lead_data->>'email_check' END,
+  '_auto_mail',jsonb_build_object(
+    'email_check',CASE WHEN length(lead_data#>>'{_auto_mail,email_check}')<=32 THEN lead_data#>>'{_auto_mail,email_check}' END,
+    'state',CASE WHEN length(lead_data#>>'{_auto_mail,state}')<=32 THEN lead_data#>>'{_auto_mail,state}' END),
+  '_mail',jsonb_build_object(
+    'state',CASE WHEN length(lead_data#>>'{_mail,state}')<=32 THEN lead_data#>>'{_mail,state}' END),
+  'marketing_eligibility',jsonb_build_object(
+    'opted_out',CASE WHEN lead_data#>>'{marketing_eligibility,opted_out}' IN ('true','false')
+                     THEN lead_data#>>'{marketing_eligibility,opted_out}'='true' END),
+  'email_research',jsonb_build_object(
+    'status',CASE WHEN length(lead_data#>>'{email_research,status}')<=40 THEN lead_data#>>'{email_research,status}' END,
+    'researcher_version',CASE WHEN length(lead_data#>>'{email_research,researcher_version}')<=64 THEN lead_data#>>'{email_research,researcher_version}' END,
+    'checked_at',CASE WHEN length(lead_data#>>'{email_research,checked_at}')<=64 THEN lead_data#>>'{email_research,checked_at}' END),
+  'email_research_attempt',jsonb_build_object(
+    'status',CASE WHEN length(lead_data#>>'{email_research_attempt,status}')<=40 THEN lead_data#>>'{email_research_attempt,status}' END,
+    'researcher_version',CASE WHEN length(lead_data#>>'{email_research_attempt,researcher_version}')<=64 THEN lead_data#>>'{email_research_attempt,researcher_version}' END,
+    'checked_at',CASE WHEN length(lead_data#>>'{email_research_attempt,checked_at}')<=64 THEN lead_data#>>'{email_research_attempt,checked_at}' END)
+ ) AS lead_data,status
+FROM owner_leads
+WHERE status='review' AND nullif(btrim(lead_data->>'website'),'') IS NOT NULL
+  AND length(lead_data->>'website')<=512
+ORDER BY updated_at,osm_id
+"""
+
+DRAFT_ROWS_SQL = """
+SELECT osm_id,
+ jsonb_build_object(
+  'website',CASE WHEN length(lead_data->>'website')<=512 THEN lead_data->>'website' END,
+  'email',CASE WHEN length(lead_data->>'email')<=320 THEN lead_data->>'email' END,
+  'email_source',CASE WHEN length(lead_data->>'email_source')<=512 THEN lead_data->>'email_source' END,
+  'email_research',jsonb_build_object(
+    'status',CASE WHEN length(lead_data#>>'{email_research,status}')<=40 THEN lead_data#>>'{email_research,status}' END),
+  'marketing_eligibility',jsonb_build_object(
+    'opted_out',CASE WHEN lead_data#>>'{marketing_eligibility,opted_out}' IN ('true','false')
+                     THEN lead_data#>>'{marketing_eligibility,opted_out}'='true' END),
+  '_auto_mail',jsonb_build_object(
+    'state',CASE WHEN length(lead_data#>>'{_auto_mail,state}')<=32 THEN lead_data#>>'{_auto_mail,state}' END,
+    'email_check',CASE WHEN length(lead_data#>>'{_auto_mail,email_check}')<=32 THEN lead_data#>>'{_auto_mail,email_check}' END),
+  '_mail',jsonb_build_object(
+    'state',CASE WHEN length(lead_data#>>'{_mail,state}')<=32 THEN lead_data#>>'{_mail,state}' END)
+ ) AS lead_data,status
+FROM owner_leads
+WHERE status='review'
+  AND lead_data->'email_research'->>'status'='public_address_found'
+  AND coalesce(lead_data->'_auto_mail'->>'state','') IN ('','skipped')
+  AND coalesce(lead_data->'_auto_mail'->>'email_check','') <> 'no_mx'
+  AND coalesce(lead_data->'_mail'->>'state','') NOT IN ('sending','accepted','uncertain')
+ORDER BY updated_at,osm_id LIMIT %s
+"""
 
 def _host(website):
     try:
@@ -230,9 +286,7 @@ def run(connection=None, *, env=None, discover=discover_email, now=None,
             return {**counts, "skipped": True}
         try:
             with db.cursor() as cur:
-                cur.execute("SELECT osm_id,lead_data,status FROM owner_leads "
-                            "WHERE status='review' AND nullif(btrim(lead_data->>'website'),'') IS NOT NULL "
-                            "ORDER BY updated_at,osm_id")
+                cur.execute(LEAD_RESEARCH_SQL)
                 rows = cur.fetchall()
             leads = [item for row in rows if (item := _eligible(row)) is not None]
             recent_hosts = {
@@ -318,15 +372,7 @@ def run(connection=None, *, env=None, discover=discover_email, now=None,
                     "AND lead_data->'_auto_mail'->>'state'='skipped' "
                     "AND lead_data->'_auto_mail'->>'email_check'='no_mx'")
                 counts["drafts_mx_blocked"] += int(cur.fetchone()[0] or 0)
-                cur.execute(
-                    "SELECT osm_id,lead_data,status FROM owner_leads "
-                    "WHERE status='review' "
-                    "AND lead_data->'email_research'->>'status'='public_address_found' "
-                    "AND coalesce(lead_data->'_auto_mail'->>'state','') IN ('','skipped') "
-                    "AND coalesce(lead_data->'_auto_mail'->>'email_check','') <> 'no_mx' "
-                    "AND coalesce(lead_data->'_mail'->>'state','') NOT IN "
-                    "('sending','accepted','uncertain') ORDER BY updated_at,osm_id LIMIT %s",
-                    (batch_size,))
+                cur.execute(DRAFT_ROWS_SQL, (batch_size,))
                 draft_rows = cur.fetchall()
             from .automatic_mail import AutoMailStore
             from .review_private import ReviewStore
