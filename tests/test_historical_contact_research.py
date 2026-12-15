@@ -39,7 +39,7 @@ class FakeCursor:
                 if value[0].get("email_research", {}).get("status") == "public_address_found"
                 and value[1] == "review"
             ][:params[0]]
-        elif sql.startswith("SELECT osm_id,\\n jsonb_build_object("):
+        elif sql.startswith("SELECT osm_id,") and "jsonb_build_object" in sql:
             self.db.reply = [(key, value[0], value[1])
                              for key, value in self.db.rows.items()]
         elif sql.startswith("UPDATE owner_leads"):
