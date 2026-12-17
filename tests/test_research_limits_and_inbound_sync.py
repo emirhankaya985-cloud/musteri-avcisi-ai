@@ -72,3 +72,17 @@ class SyncTests(TestCase):
         self.assertEqual(run(DB(),output=lambda _:None),(0,0))
         with self.assertRaises(RuntimeError):
             run(DB((-1,1)),output=lambda _:None)
+
+class FailureCategoryTests(TestCase):
+    def test_known_sqlstates_are_redacted(self):
+        from leadhunter.inbound_crm_sync import safe_failure_category
+        for state, label in [('42883','missing_function'), ('42P01','missing_relation'),
+                             ('42501','insufficient_privilege'), ('53300','resource_limit'),
+                             ('08006','connection'), ('XXXXX','database_error')]:
+            error = RuntimeError('secret connection details')
+            error.sqlstate = state
+            self.assertEqual(safe_failure_category(error), label)
+        self.assertEqual(safe_failure_category(RuntimeError('secret')), 'unclassified')
+        self.assertEqual(safe_failure_category(RuntimeError(
+            'Private review database connection failed; details redacted')), 'connection_unavailable')
+
