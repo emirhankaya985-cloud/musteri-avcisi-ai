@@ -1,8 +1,5 @@
 name: Neon Isolated Restore Acceptance
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/neon-isolated-restore.yml']
   workflow_dispatch:
   # Verify that current production can STILL be restored to a disposable
   # database once a week; do not retain or upload any customer archive.
@@ -17,9 +14,14 @@ jobs:
   restore:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      matrix:
+        # Match the production PostgreSQL major and use one image for
+        # pg_dump, pg_restore, and the disposable restore server.
+        postgres_image: ['postgres:17']
     services:
       postgres:
-        image: postgres:16
+        image: ${{ matrix.postgres_image }}
         env:
           POSTGRES_USER: synthetic
           POSTGRES_PASSWORD: synthetic
@@ -36,11 +38,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Install free Python reader; reuse existing postgres:16 image
+      - name: Install Python comparison reader
         run: python -m pip install -q 'psycopg[binary]==3.2.12'
       - name: Read-only production dump, isolated local restore, private full-row comparison
         env:
           REVIEW_DATABASE_URL: ${{ secrets.REVIEW_DATABASE_URL }}
+          POSTGRES_IMAGE: ${{ matrix.postgres_image }}
           ISOLATED_POSTGRES_URL: postgresql://synthetic:synthetic@127.0.0.1:5432/synthetic
         shell: bash
         run: |
@@ -49,12 +52,12 @@ jobs:
           WORKDIR="$(mktemp -d)"
           trap 'rm -rf "$WORKDIR"' EXIT
           # No raw data, connection strings or archives printed/uploaded.
-          # The Postgres 16 image is already pulled for the temporary service.
-          if ! docker run --rm --network host --user "$(id -u):$(id -g)" --env REVIEW_DATABASE_URL --volume "$WORKDIR:/backup:rw" postgres:16 bash -c 'pg_dump --format=custom --no-owner --no-acl --schema=public --file=/backup/backup.dump "$REVIEW_DATABASE_URL" >/dev/null 2>&1'; then
+          # The matching Postgres image is already pulled for the temporary service.
+          if ! docker run --rm --network host --user "$(id -u):$(id -g)" --env REVIEW_DATABASE_URL --volume "$WORKDIR:/backup:rw" "$POSTGRES_IMAGE" bash -c 'pg_dump --format=custom --no-owner --no-acl --schema=public --file=/backup/backup.dump "$REVIEW_DATABASE_URL" >/dev/null 2>&1'; then
             echo 'RESTORE_ACCEPTANCE: dump_unavailable; no production writes'
             exit 1
           fi
-          if ! docker run --rm --network host --user "$(id -u):$(id -g)" --env ISOLATED_POSTGRES_URL --volume "$WORKDIR:/backup:ro" postgres:16 bash -c 'pg_restore --clean --if-exists --no-owner --no-privileges --exit-on-error --dbname="$ISOLATED_POSTGRES_URL" /backup/backup.dump >/dev/null 2>&1'; then
+          if ! docker run --rm --network host --user "$(id -u):$(id -g)" --env ISOLATED_POSTGRES_URL --volume "$WORKDIR:/backup:ro" "$POSTGRES_IMAGE" bash -c 'pg_restore --clean --if-exists --no-owner --no-privileges --exit-on-error --dbname="$ISOLATED_POSTGRES_URL" /backup/backup.dump >/dev/null 2>&1'; then
             echo 'RESTORE_ACCEPTANCE: restore_unavailable; production unchanged'
             exit 1
           fi

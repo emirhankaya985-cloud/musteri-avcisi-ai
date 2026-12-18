@@ -22,7 +22,12 @@ class RestoreAcceptanceTests(unittest.TestCase):
         from pathlib import Path
         source=Path(".github/workflows/neon-isolated-restore.yml").read_text()
         self.assertIn("cron: '27 2 * * 0'",source)
-        self.assertIn("postgres:16",source)
+        self.assertIn("postgres_image: ['postgres:17']",source)
+        self.assertIn("image: ${{ matrix.postgres_image }}",source)
+        self.assertIn("POSTGRES_IMAGE: ${{ matrix.postgres_image }}",source)
+        self.assertEqual(source.count('"$POSTGRES_IMAGE" bash'),2)
+        self.assertNotIn("\n  push:",source)
+        self.assertNotIn("\n  pull_request:",source)
         self.assertIn("pg_dump",source)
         self.assertIn("pg_restore --clean --if-exists",source)
         self.assertIn("ISOLATED_POSTGRES_URL",source)
