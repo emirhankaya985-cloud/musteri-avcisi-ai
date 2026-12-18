@@ -83,6 +83,42 @@ class RenderScheduleWatchdogTests(unittest.TestCase):
                        {"ref": "main", "inputs": {"shard_index": "auto"}}), calls)
         self.assertTrue(any(GMAIL_WORKFLOW in url for url, _ in calls))
 
+    def test_delayed_watchdog_repairs_only_the_current_gmail_slot(self):
+        for minute in (41, 46, 59):
+            with self.subTest(minute=minute):
+                now = datetime(2026, 12, 4, 1, minute, tzinfo=timezone.utc)
+                self.assertEqual(_expected_slots(now), [
+                    (GMAIL_WORKFLOW, now.replace(minute=7)),
+                ])
+        for minute in (0, 6, 39):
+            with self.subTest(minute=minute):
+                now = datetime(2026, 12, 4, 2, minute, tzinfo=timezone.utc)
+                self.assertEqual(_expected_slots(now), [])
+
+    def test_delayed_gmail_watchdog_never_duplicates_a_covered_slot(self):
+        now = datetime(2026, 12, 4, 1, 46, tzinfo=timezone.utc)
+        for event, status, conclusion, wants_dispatch in [
+            ("schedule", "completed", "failure", True),
+            ("schedule", "pending", None, False),
+            ("schedule", "requested", None, False),
+            ("schedule", "completed", "success", False),
+            ("workflow_dispatch", "completed", "failure", False),
+        ]:
+            with self.subTest(event=event, status=status, conclusion=conclusion):
+                calls = []
+                def opener(request, timeout):
+                    calls.append((request.method, request.full_url))
+                    return Response(json.dumps({"workflow_runs": [{
+                        "event": event, "status": status,
+                        "conclusion": conclusion, "head_branch": "main",
+                        "created_at": "2026-12-04T01:27:00Z",
+                    }]}).encode())
+                run(now, env={"GITHUB_ACTIONS_DISPATCH_TOKEN": "test"},
+                    opener=opener, output=lambda _msg: None)
+                self.assertTrue(all(GMAIL_WORKFLOW in url for _, url in calls))
+                self.assertEqual([method for method, _ in calls],
+                                 ["GET", "POST"] if wants_dispatch else ["GET"])
+
     def test_run_matching_is_limited_to_main_and_expected_slot(self):
         slot = datetime(2026, 12, 4, 9, 13, tzinfo=timezone.utc)
         payload = {"workflow_runs": [

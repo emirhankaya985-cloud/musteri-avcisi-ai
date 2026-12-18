@@ -29,6 +29,7 @@ GRACE_MINUTES = 12
     # The single hourly watchdog check runs after this grace period and before
     # the following scan slot.
 RETRY_MINUTES = (12, 25, 40)
+GMAIL_WATCHDOG_MINUTE_UTC = 40
 TIMEOUT_SECONDS = 15
 
 
@@ -54,11 +55,12 @@ def _expected_slots(now: datetime) -> list[tuple[str, datetime]]:
         scan_slot = now.replace(minute=13, second=0, microsecond=0)
         if now >= scan_slot + timedelta(minutes=GRACE_MINUTES):
             slots.append((SCAN_WORKFLOW, scan_slot))
-    # The hourly backstop also recovers read-only Gmail and the daily national scan.
-    if now.minute == 40:
+    # Actions can start late. Recover only this hour's Gmail slot, never a
+    # stale hour after rollover. Do not broaden the national scan window.
+    if now.minute >= GMAIL_WATCHDOG_MINUTE_UTC:
         slots.append((GMAIL_WORKFLOW, now.replace(minute=7, second=0, microsecond=0)))
-        if now.hour == 1:
-            slots.append((NATIONAL_WORKFLOW, now.replace(minute=0, second=0, microsecond=0)))
+    if now.hour == 1 and now.minute == 40:
+        slots.append((NATIONAL_WORKFLOW, now.replace(minute=0, second=0, microsecond=0)))
     return slots
 
 
@@ -98,7 +100,8 @@ def fallback_needed(runs: list[dict]) -> bool:
     if not runs:
         return True
     # A still-running native job is already doing the work.
-    if any(run.get("status") in ("queued", "in_progress", "waiting")
+    if any(run.get("status") in ("queued", "in_progress", "waiting",
+                                 "requested", "pending")
            for run in runs):
         return False
     # Completed successful or intentionally skipped runs count as covered.
